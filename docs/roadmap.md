@@ -15,7 +15,7 @@ Decided by the author on 2026-12-29, in this order:
 | 0 | - | The self-block rule in [contract.md](contract.md); this plan | Done in 0.6.1 |
 | 1 | 0.6.1 | One blocker matcher, own claims never block their owner (**breaking**, no opt-out); a read-only Blueprint API (`HasActiveTag`, `IsBlocked`, `IsCapabilityActive`, `OnActiveTagChangedBP`); the public test fixture `FCapabilityTestWorld`; the runtime Blueprint drift warning | Done in 0.6.1 |
 | 2 | 0.6.2 | A requirements layer: `ActivationRequiredTags` / `ActivationBlockedTags` (and an optional `FGameplayTagQuery`) checked against active tags before `ShouldActivate`, `bDeactivateWhenRequirementsLost`, a debug Requirements column; docs on push (blockers) against pull (requirements) | Done in 0.6.2 |
-| 3 | - | A ready-made debug view: `showdebug capabilities` in the runtime module, optionally a Gameplay Debugger category module; a Win64 record | Planned |
+| 3 | 0.6.3 | A ready-made debug view: `showdebug capabilities` in the runtime module, a Gameplay Debugger category module; a Win64 record | Done in 0.6.3, except the Win64 record (open: needs the author's Windows machine) |
 | 4 | - | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Planned |
 
 Deferred on purpose: a world tag index, the per-frame cost items below, request latency, an editor-time Blueprint
@@ -44,9 +44,9 @@ what moves a row up.
 
 | Direction | Status | Trigger or note |
 |---|---|---|
-| A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Planned (phase 3) | today a host draws the snapshot itself; the plugin stays free of Slate and editor code at runtime, so this would be a separate module |
+| A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Done in 0.6.3 | `showdebug capabilities` and the `CapabilitiesDebugger` category, text only; [contract.md](contract.md#debugging) |
 | A sample project or demo map | Planned (phase 4) | `Samples/CapabilitiesProbe` covers checks, not learning |
-| Win64 and Mac in the release record | Idea | Win64 was used for earlier multi-process runs, not built for 0.6.0; Mac has never been built |
+| Win64 and Mac in the release record | Open (Win64 is the rest of phase 3) | Win64 was used for earlier multi-process runs, not built for 0.6.0 to 0.6.3; it needs the author's Windows machine. Mac has never been built |
 | CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today |
 
 ## Networking (experimental)

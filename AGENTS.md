@@ -5,7 +5,10 @@ Rules for a coding agent working inside the Capabilities plugin. A host project'
 
 - **No host includes.** The plugin never includes a host project's headers, gameplay tags or
   types, nor Slate, ImGui or editor headers. Runtime depends only on `Core`, `CoreUObject`,
-  `Engine`, `GameplayTags` and `EnhancedInput`.
+  `Engine`, `GameplayTags` and `EnhancedInput`. The optional `CapabilitiesDebugger` module adds only the engine's
+  `GameplayDebugger` (through `SetupGameplayDebuggerSupport`), and its code stays behind `WITH_GAMEPLAY_DEBUGGER_MENU`.
+- Debug views cost nothing while hidden: `showdebug capabilities` is a hook the HUD calls only while shown, compiled out
+  of Shipping; no debug code on the schedule's path.
 - **Only the core lives here.** Concrete capabilities (movement, weapons, cover, …), their tags
   and debug UI belong to the host. A new type enters the plugin only when it is game-agnostic.
 - **Native behaviour, no Blueprint hooks.** `UBaseCapability` stays `EditInlineNew` and
@@ -33,7 +36,7 @@ Rules for a coding agent working inside the Capabilities plugin. A host project'
   component's crumb capabilities on one machine only.
 - Performance changes are measured, not assumed: `Capabilities.Perf` (Scale, Blocks, Bench) before and after, and a
   probe traffic run (`net_win64.ps1 -Probe -Extra "-CapProbeStress=30"`) for network changes.
-- Tests live in the `CapabilitiesTests` module (`Capabilities.Core`, `Capabilities.Net`, `Capabilities.Perf`); test-only tags go in
+- Tests live in the `CapabilitiesTests` module (`Capabilities.Core`, `Capabilities.Net`, `Capabilities.Perf`, `Capabilities.Debugger`); test-only tags go in
   `Source/CapabilitiesTests/Tags/CapabilitiesTests.ini` (registered by the specs, never from `Config/Tags`: hosts must not see them).
 - Server-side checks of client crumbs live in `FCapabilityServerRelay` (plain data, `Capabilities.Core.ServerRelay`); trust
   modes: Validated (default) and Trusted (`NetTrust`, `capabilities.Net.Trusted`). A wire format change bumps

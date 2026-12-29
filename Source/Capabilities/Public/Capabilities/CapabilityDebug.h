@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+class AActor;
 class UWorld;
 
 /**
@@ -52,6 +53,29 @@ struct FCapabilityDebugSnapshot
 	FString Filter;
 };
 
+/** What a text line shows; a renderer picks its colour from it (GetLineColorName). The text says the same in words. */
+enum class ECapabilityDebugLineKind : uint8
+{
+	/** The summary, an owner, or a note (no rows, nothing passes the filter). */
+	Header,
+	Active,
+	/** Inactive and awake: nothing vetoes it; whether it starts is up to its ShouldActivate. */
+	Idle,
+	/** Inactive and sleeping (request-only or between polls); nothing vetoes it. */
+	Sleeping,
+	/** Inactive, and a blocker of someone else vetoes it. */
+	Blocked,
+	/** Inactive, not blocked, and its requirements fail. */
+	Unmet,
+};
+
+/** One line of the on-screen views (`showdebug capabilities`, the Gameplay Debugger category). */
+struct FCapabilityDebugTextLine
+{
+	FString Text;
+	ECapabilityDebugLineKind Kind = ECapabilityDebugLineKind::Header;
+};
+
 namespace CapabilityDebug
 {
 	/** True while `capabilities.Debug` is set. */
@@ -66,7 +90,36 @@ namespace CapabilityDebug
 	/** Case-insensitive match of the current filter against owner, category, or class. */
 	CAPABILITIES_API bool PassesFilter(const FCapabilityDebugRow& Row);
 
-	/** Filter storage lives in CapabilityDebug.cpp; any renderer (an ImGui tab, a HUD) lives in the host. */
+	/** The same match against a given filter (an empty one passes every row). */
+	CAPABILITIES_API bool PassesFilter(const FCapabilityDebugRow& Row, const FString& Filter);
+
+	/** Filter storage lives in CapabilityDebug.cpp. */
 	CAPABILITIES_API FString GetFilter();
 	CAPABILITIES_API void SetFilter(const FString& InFilter);
+
+	/**
+	 * The actor whose capabilities a view of `Actor` shows: the actor itself when it has a capability component, else
+	 * its controller (for a pawn) or its pawn (for a controller) when that one has. Null when none has.
+	 */
+	CAPABILITIES_API const AActor* FindDebugTarget(const AActor* Actor);
+
+	/** One snapshot of a single actor's capabilities, in schedule order; no rows without a capability component. */
+	CAPABILITIES_API FCapabilityDebugSnapshot CollectActor(const AActor* Actor);
+
+	/**
+	 * Pure: the text lines the on-screen views draw for a snapshot. A summary line, then per owner one line with its
+	 * published tags and one line per row that passes Snapshot.Filter:
+	 * `<state> <class> <group>/<order> <duration>s [category] tags=... blockers=... requirements=...` (and `net=...` for a
+	 * networked row), state being active, idle, sleeping, blocked or unmet (ECapabilityDebugLineKind).
+	 */
+	CAPABILITIES_API TArray<FCapabilityDebugTextLine> MakeTextLines(const FCapabilityDebugSnapshot& Snapshot);
+
+	/**
+	 * True while `showdebug capabilities` is hooked into AHUD::OnShowDebugInfo: from module startup outside Shipping,
+	 * except on a dedicated server. The HUD calls it only while a `showdebug` category is shown.
+	 */
+	CAPABILITIES_API bool IsShowDebugRegistered();
+
+	/** A colour name of the engine's colour list (FColorList) for a line kind: green, white, grey, red, orange, yellow. */
+	CAPABILITIES_API const TCHAR* GetLineColorName(ECapabilityDebugLineKind Kind);
 }

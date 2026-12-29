@@ -10,6 +10,9 @@ public class CapabilitiesTests : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "GameplayTags", "EnhancedInput", "Capabilities", "Projects" });
 		// The Blueprint drift spec creates a Blueprint of a test actor (FKismetEditorUtilities).
 		PrivateDependencyModuleNames.Add("UnrealEd");
+		// The Gameplay Debugger category specs; WITH_GAMEPLAY_DEBUGGER_MENU guards them where the target has no debugger.
+		PrivateDependencyModuleNames.Add("CapabilitiesDebugger");
+		SetupGameplayDebuggerSupport(Target);
 	}
 }
 

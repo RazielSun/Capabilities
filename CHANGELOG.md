@@ -2,6 +2,28 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.3 — 2026-12-29
+
+Tooling (phase 3 of the plan): ready-made on-screen views over the debug snapshot. Nothing changes in the schedule; the
+views cost nothing while hidden.
+
+### Debugging
+- `showdebug capabilities`: the runtime module hooks `AHUD::OnShowDebugInfo` (Engine only) outside Shipping and
+  dedicated servers. It draws the HUD's debug target (view target, PageUp/PageDown or reticle pick; a pawn falls back
+  to its controller and back) one line per capability: state, class, group/order, duration, category, tags, Blockers
+  and Requirements, and the actor's published tags. The HUD calls the hook only while `showdebug` is on.
+- New optional module `CapabilitiesDebugger`: the `Capabilities` Gameplay Debugger category (off by default; the
+  selected actor, else the player's pawn). Built with `SetupGameplayDebuggerSupport`; compiles to nothing where the
+  target has no Gameplay Debugger (by default Shipping and Test).
+- `CapabilityDebug::MakeTextLines(Snapshot)` (pure; both views draw it), `CollectActor(Actor)`, `FindDebugTarget(Actor)`,
+  `PassesFilter(Row, Filter)`, `GetLineColorName(Kind)`, `IsShowDebugRegistered()`; `ECapabilityDebugLineKind`,
+  `FCapabilityDebugTextLine`. `capabilities.Filter` narrows the views too.
+
+### Docs and tests
+- README *Debugging*, contract.md *Debugging* (the line format), getting started section 1, roadmap (phase 3 done but
+  the Win64 record).
+- `Capabilities.Core.DebugView.*` (5) and `Capabilities.Debugger.*` (2: the category registers, its lines).
+
 ## 0.6.2 — 2026-12-29
 
 A requirements layer (pull), next to the blockers (push). Nothing changes for a capability that declares no requirements.

@@ -9,6 +9,8 @@
 #include "Capabilities/CapabilityTypes.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 
 namespace FCapabilityDebug
@@ -159,6 +161,49 @@ namespace FCapabilityDebug
 			*CouldActivate, *Row.CapabilityTags, *Row.Blockers, *Row.Requirements, *Row.ActivePublications, *Row.NetMode, *Row.NetSide, Row.LastSeq, Row.QueuedCrumbs);
 	}
 
+	/** The line kind of one row: the verdicts the row already holds, in the order the schedule applies them. */
+	ECapabilityDebugLineKind KindOf(const FCapabilityDebugRow& Row)
+	{
+		if (Row.bActive) return ECapabilityDebugLineKind::Active;
+		if (!Row.bCouldActivate) return ECapabilityDebugLineKind::Blocked;
+		if (!Row.bRequirementsMet) return ECapabilityDebugLineKind::Unmet;
+		return Row.bSleeping ? ECapabilityDebugLineKind::Sleeping : ECapabilityDebugLineKind::Idle;
+	}
+
+	const TCHAR* StateWord(ECapabilityDebugLineKind Kind)
+	{
+		switch (Kind)
+		{
+		case ECapabilityDebugLineKind::Active: return TEXT("active");
+		case ECapabilityDebugLineKind::Idle: return TEXT("idle");
+		case ECapabilityDebugLineKind::Sleeping: return TEXT("sleeping");
+		case ECapabilityDebugLineKind::Blocked: return TEXT("blocked");
+		case ECapabilityDebugLineKind::Unmet: return TEXT("unmet");
+		default: return TEXT("");
+		}
+	}
+
+	FString FormatTextRow(const FCapabilityDebugRow& Row, ECapabilityDebugLineKind Kind)
+	{
+		FString Text = FString::Printf(TEXT("  %s  %s  %s/%d  %.2fs"), StateWord(Kind), *Row.ClassName, *Row.TickGroupName,
+			Row.TickGroupOrder, Row.Duration);
+		if (!Row.DebugCategory.IsEmpty() && Row.DebugCategory != TEXT("None"))
+		{
+			Text += FString::Printf(TEXT("  [%s]"), *Row.DebugCategory);
+		}
+		Text += FString::Printf(TEXT("  tags=%s  blockers=%s  requirements=%s"), *Row.CapabilityTags, *Row.Blockers, *Row.Requirements);
+		if (!Row.NetSide.IsEmpty() && Row.NetSide != TEXT("-"))
+		{
+			Text += FString::Printf(TEXT("  net=%s/%s seq=%u queued=%d"), *Row.NetMode, *Row.NetSide, Row.LastSeq, Row.QueuedCrumbs);
+		}
+		return Text;
+	}
+
+	bool HasCapabilityComponent(const AActor* Actor)
+	{
+		return Actor && Actor->FindComponentByClass<UCapabilityComponent>() != nullptr;
+	}
+
 	void ExecuteFilterCommand(const TArray<FString>& Args, UWorld*)
 	{
 		CapabilityDebug::SetFilter(FString::Join(Args, TEXT(" ")).TrimStartAndEnd());
@@ -190,12 +235,129 @@ void CapabilityDebug::SetFilter(const FString& InFilter) { GCapabilityDebugFilte
 
 bool CapabilityDebug::PassesFilter(const FCapabilityDebugRow& Row)
 {
-	if (GCapabilityDebugFilter.IsEmpty())
+	return PassesFilter(Row, GCapabilityDebugFilter);
+}
+
+bool CapabilityDebug::PassesFilter(const FCapabilityDebugRow& Row, const FString& Filter)
+{
+	if (Filter.IsEmpty())
 	{
 		return true;
 	}
-	return Row.OwnerName.Contains(GCapabilityDebugFilter) || Row.DebugCategory.Contains(GCapabilityDebugFilter) ||
-		Row.ClassName.Contains(GCapabilityDebugFilter);
+	return Row.OwnerName.Contains(Filter) || Row.DebugCategory.Contains(Filter) || Row.ClassName.Contains(Filter);
+}
+
+const AActor* CapabilityDebug::FindDebugTarget(const AActor* Actor)
+{
+	if (HasCapabilityComponent(Actor))
+	{
+		return Actor;
+	}
+	if (const APawn* Pawn = Cast<APawn>(Actor))
+	{
+		const AController* Controller = Pawn->GetController();
+		return HasCapabilityComponent(Controller) ? Controller : nullptr;
+	}
+	if (const AController* Controller = Cast<AController>(Actor))
+	{
+		const APawn* Pawn = Controller->GetPawn();
+		return HasCapabilityComponent(Pawn) ? Pawn : nullptr;
+	}
+	return nullptr;
+}
+
+FCapabilityDebugSnapshot CapabilityDebug::CollectActor(const AActor* Actor)
+{
+	FCapabilityDebugSnapshot Snapshot;
+	Snapshot.Filter = GCapabilityDebugFilter;
+	const UCapabilityComponent* Component = Actor ? Actor->FindComponentByClass<UCapabilityComponent>() : nullptr;
+	if (!Component)
+	{
+		return Snapshot;
+	}
+	const UWorld* World = Actor->GetWorld();
+	if (const UCapabilitySystem* System = World ? World->GetSubsystem<UCapabilitySystem>() : nullptr)
+	{
+		Snapshot.FrameSerial = System->GetFrameSerial();
+	}
+
+	// The schedule's key (tick group, group order, registration), so the rows read as in Collect().
+	TArray<const UBaseCapability*> Capabilities;
+	Capabilities.Reserve(Component->GetCapabilities().Num());
+	for (const UBaseCapability* Capability : Component->GetCapabilities())
+	{
+		if (IsValid(Capability) && !Capability->IsPendingRemoval())
+		{
+			Capabilities.Add(Capability);
+		}
+	}
+	Capabilities.Sort([](const UBaseCapability& A, const UBaseCapability& B)
+	{
+		if (A.GetTickGroup() != B.GetTickGroup()) return A.GetTickGroup() < B.GetTickGroup();
+		if (A.GetTickGroupOrder() != B.GetTickGroupOrder()) return A.GetTickGroupOrder() < B.GetTickGroupOrder();
+		return A.GetRegisterOrder() < B.GetRegisterOrder();
+	});
+	Snapshot.Rows.Reserve(Capabilities.Num());
+	for (const UBaseCapability* Capability : Capabilities)
+	{
+		Snapshot.Rows.Add(MakeRow(*Capability));
+	}
+	return Snapshot;
+}
+
+TArray<FCapabilityDebugTextLine> CapabilityDebug::MakeTextLines(const FCapabilityDebugSnapshot& Snapshot)
+{
+	TArray<FCapabilityDebugTextLine> Lines;
+	if (Snapshot.Rows.IsEmpty())
+	{
+		Lines.Add({TEXT("Capabilities: no capabilities"), ECapabilityDebugLineKind::Header});
+		return Lines;
+	}
+
+	int32 Shown = 0;
+	int32 Active = 0;
+	for (const FCapabilityDebugRow& Row : Snapshot.Rows)
+	{
+		Shown += PassesFilter(Row, Snapshot.Filter) ? 1 : 0;
+		Active += Row.bActive ? 1 : 0;
+	}
+	FString Summary = FString::Printf(TEXT("Capabilities: %d rows, %d active, frame %llu"), Snapshot.Rows.Num(), Active, Snapshot.FrameSerial);
+	if (!Snapshot.Filter.IsEmpty())
+	{
+		Summary += FString::Printf(TEXT(", filter \"%s\" shows %d"), *Snapshot.Filter, Shown);
+	}
+	Lines.Add({MoveTemp(Summary), ECapabilityDebugLineKind::Header});
+
+	const FCapabilityDebugRow* OwnerRow = nullptr;
+	for (const FCapabilityDebugRow& Row : Snapshot.Rows)
+	{
+		if (!PassesFilter(Row, Snapshot.Filter))
+		{
+			continue;
+		}
+		if (!OwnerRow || OwnerRow->OwnerName != Row.OwnerName || OwnerRow->ComponentName != Row.ComponentName)
+		{
+			OwnerRow = &Row;
+			Lines.Add({FString::Printf(TEXT("%s (%s)  published=%s"), *Row.OwnerName, *Row.ComponentName, *Row.ActivePublications),
+				ECapabilityDebugLineKind::Header});
+		}
+		const ECapabilityDebugLineKind Kind = KindOf(Row);
+		Lines.Add({FormatTextRow(Row, Kind), Kind});
+	}
+	return Lines;
+}
+
+const TCHAR* CapabilityDebug::GetLineColorName(ECapabilityDebugLineKind Kind)
+{
+	switch (Kind)
+	{
+	case ECapabilityDebugLineKind::Active: return TEXT("green");
+	case ECapabilityDebugLineKind::Idle: return TEXT("white");
+	case ECapabilityDebugLineKind::Sleeping: return TEXT("grey");
+	case ECapabilityDebugLineKind::Blocked: return TEXT("red");
+	case ECapabilityDebugLineKind::Unmet: return TEXT("orange");
+	default: return TEXT("yellow");
+	}
 }
 
 FCapabilityDebugSnapshot CapabilityDebug::Collect(const UWorld* World)

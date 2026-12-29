@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.2_beta-orange.svg" alt="Version 0.6.2 beta">
+  <img src="https://img.shields.io/badge/version-0.6.3_beta-orange.svg" alt="Version 0.6.3 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.2, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.3, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -40,7 +40,8 @@ Capabilities splits that class by behaviour and makes the rules between behaviou
 - **Idle costs nothing.** A request-driven capability (an ability, an emote) sleeps until `RequestCapability`; a
   polled one can check every N seconds. The plugin's benchmark runs 5000 actors with 20 capabilities each
   (`Capabilities.Perf`).
-- **Inspectable and tested.** `capabilities.Dump` prints the live schedule with blockers; tests tick the system with
+- **Inspectable and tested.** `showdebug capabilities` draws an actor's capabilities on screen, a Gameplay Debugger
+  category shows them for the selected actor, and `capabilities.Dump` prints the live schedule with blockers; tests tick the system with
   fixed steps and no map. The plugin ships its tests (`Capabilities.Core`, `Capabilities.Net`, `Capabilities.Perf`).
 
 **It is not for** projects that author gameplay in Blueprint: lifecycle hooks are C++ virtual functions by design
@@ -203,7 +204,7 @@ and a second capability that stops the dash are in [docs/getting-started.md](doc
 | Idle cost | every component ticks unless you switch it off | abilities are inactive objects | the tree ticks | sleeping capabilities are skipped |
 | Attributes, effects, costs, cooldowns | none | built in | none | none |
 | Networking | replication you write | replicated, with client prediction | none built in | experimental: control side decides, others replay (no prediction or rollback) |
-| Tooling | the engine's | debugger, gameplay debugger category, many tutorials | visual editor and debugger | a console dump and a snapshot API; nothing is drawn |
+| Tooling | the engine's | debugger, gameplay debugger category, many tutorials | visual editor and debugger | `showdebug capabilities`, a Gameplay Debugger category (text), a console dump and a snapshot API |
 | Status | stable, part of the engine | stable, used in shipped games, part of the engine | stable, part of the engine | one author, beta |
 
 Where the others are better: **GAS** has what Capabilities deliberately leaves out (attributes, gameplay effects,
@@ -238,6 +239,7 @@ and `docs/contract.md` first; capabilities never reference each other, they bloc
 | Module | Type | Purpose |
 |---|---|---|
 | `Capabilities` | Runtime | `UBaseCapability`, `UCapabilityComponent`, `UCapabilityInputComponent`, `UCapabilitySystem`, input binding structs, the debug snapshot and the networking path. |
+| `CapabilitiesDebugger` | Runtime | The `Capabilities` Gameplay Debugger category. Built only where the target uses the Gameplay Debugger (`bUseGameplayDebugger`, by default not Shipping or Test); elsewhere it compiles to nothing. Depends on the engine's `GameplayDebugger` module. |
 | `CapabilitiesTests` | Editor | Automation tests and benchmarks; editor targets only, so a game build carries neither. Test-only `CapTest.*` tags are registered by the tests, so your tag pickers never see them. |
 
 `Samples/CapabilitiesProbe` is a separate test plugin, not built unless you copy it into `Plugins/`. With
@@ -250,12 +252,27 @@ The code is platform-neutral (engine modules only, no platform-specific code); t
 
 | Command | Effect |
 |---|---|
+| `showdebug capabilities` | Draw the HUD debug target's capabilities (see [Debugging](#debugging)) |
 | `capabilities.Dump` | Log the world's capability schedule to `LogCapabilities` |
 | `capabilities.Filter <text>` | Filter debug rows by owner, category or class; no argument clears |
 | `capabilities.Debug 0/1` | Flag a debug renderer of yours reads through `CapabilityDebug::IsEnabled()` |
 | `capabilities.ProfileScopes 1` | One Insights CPU scope per capability tick |
 | `capabilities.LegacyTickableSchedule 1` | The 0.1 single-tickable schedule |
 | `capabilities.Net.*` | Networking limits and delays, listed in [docs/networking.md](docs/networking.md) |
+
+## Debugging
+
+- **`showdebug capabilities`** (console, outside Shipping): the HUD's debug target, which is the view target, or the actor
+  picked with PageUp / PageDown or `ShowDebugForReticleTargetToggle`, with one line per capability: state (active, idle,
+  sleeping, blocked, unmet), class, group and order, duration, category, tags, `blockers=` and `requirements=`, plus the
+  actor's published tags. A pawn without a capability component shows its controller's (and the other way round). It
+  runs only while that `showdebug` category is on; the hook is a delegate the HUD calls only while `showdebug` is shown.
+- **Gameplay Debugger** (`'` in play, outside Shipping): the `Capabilities` category, off by default, toggled with its
+  slot key; the same lines for the selected actor, or the player's pawn with nothing selected.
+- **`capabilities.Filter <text>`** narrows both views and the dump; **`capabilities.Dump`** logs every row, the half a
+  headless run can read.
+- Your own view: `CapabilityDebug::CollectActor(Actor)` or `Collect(World)` give the rows, `MakeTextLines(Snapshot)` the
+  lines above. Details in [contract.md](docs/contract.md#debugging).
 
 ## Limitations
 
@@ -267,7 +284,7 @@ The code is platform-neutral (engine modules only, no platform-specific code); t
 - No attributes, effects, costs, cooldowns, compound capabilities or save/load of capability state.
 - Networking is experimental: no prediction or rollback, the server does not simulate capabilities, Iris is untested,
   and [docs/networking.md](docs/networking.md#known-open-issues) lists open issues.
-- No editor UI or debug drawing; the debug snapshot is for your own HUD or tool.
+- No editor UI; the on-screen views are text only (no shapes, no history).
 - Mac is never built; Win64 was not built for 0.6.0 (see below).
 
 ## What was run
@@ -276,11 +293,12 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.3, 2026-12-29 | the same checks: 111 of 111 plugin tests on each engine (113 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` unchanged against 0.6.2; `showdebug capabilities` seen in a game frame ([proof](docs/proofs/2026-12-29-linux-0.6.3/README.md)). The Gameplay Debugger category was not seen on screen |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.2, 2026-12-29 | the same checks: 104 of 104 plugin tests on each engine (106 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` is slower than 0.6.1 on most rows, a known issue ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0 to 0.6.2, Mac | | not built |
+| Win64 for 0.6.0 to 0.6.3, Mac | | not built |
 
 ## Test
 

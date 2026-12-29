@@ -210,7 +210,7 @@ void AMyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 ## Debugging
 
 One read-only snapshot (`CapabilityDebug::Collect()`) feeds every output, so an inspector and the log cannot read the
-schedule differently. The plugin draws nothing; a host renders the snapshot however it likes.
+schedule differently. The plugin draws it as text in two views; a host can render the snapshot however it likes.
 
 ```text
 capabilities.Debug 1          # flag a host renderer reads through CapabilityDebug::IsEnabled()
@@ -223,3 +223,20 @@ Rows hold owner, component, category, class, phase, explicit and registration or
 `Unblocked`; a capability's own claims are not listed), `Requirements` (`-` without any, `met`, or what fails:
 `missing:<tags>`, `present:<tags>`, `query:fails`; `bRequirementsMet` holds the verdict) and active publications.
 `capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick.
+
+**On-screen views** (0.6.3), both text only and both from `CapabilityDebug::MakeTextLines(Snapshot)`, a pure function:
+a summary line (`Capabilities: <rows> rows, <active> active, frame <serial>`, and the filter with its count), then per
+owner `<owner> (<component>)  published=<tags>`, then per row that passes `Snapshot.Filter`
+`  <state>  <class>  <group>/<order>  <duration>s  [category]  tags=...  blockers=...  requirements=...` (and
+`net=<mode>/<side> seq=<n> queued=<n>` for a networked row). The state is the first verdict that applies: `active`,
+`blocked` (a blocker of someone else), `unmet` (requirements), `sleeping`, else `idle`; `ECapabilityDebugLineKind`
+carries it and `GetLineColorName` maps it to an engine colour name.
+
+- `showdebug capabilities`: the `Capabilities` runtime module hooks `AHUD::OnShowDebugInfo` at startup, outside
+  Shipping and dedicated servers (`IsShowDebugRegistered()`). The HUD calls the hook only while a `showdebug` category is
+  on, and it returns at once unless `Capabilities` is one of them. Target: `AHUD::GetCurrentDebugTargetActor()`
+  through `CapabilityDebug::FindDebugTarget` (the actor, else its controller or pawn, whichever has the component);
+  rows from `CollectActor(Target)`, in schedule order.
+- The `CapabilitiesDebugger` module registers the Gameplay Debugger category `Capabilities` (state `Disabled` until
+  toggled) where `WITH_GAMEPLAY_DEBUGGER_MENU` is 1 (the engine's `SetupGameplayDebuggerSupport`); it shows the selected
+  actor, or the player's pawn with none selected. It collects on the authority, as every category does.

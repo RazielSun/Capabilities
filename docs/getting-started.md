@@ -9,7 +9,8 @@ are in [contract.md](contract.md); this page shows them in use.
 - `AddDefaultCapability<UMyDashCapability>()` in the constructor recorded a class. `BeginPlay` of the
   `UCapabilityComponent` created the instance and registered it with the world's `UCapabilitySystem`.
 - `bActivatesOnRequestOnly` made it sleep: the schedule skips it until a request, and `ShouldActivate` runs only in
-  the frame the request targets. `capabilities.Dump` shows it as sleeping.
+  the frame the request targets. `capabilities.Dump` shows it as sleeping; so does `showdebug capabilities`, which
+  draws the character's capabilities on screen while you play (or the `Capabilities` Gameplay Debugger category).
 - `RequestCapability<UMyDashCapability>()` is a one-frame pulse. It never adds a capability; for a class the actor
   does not have it returns `false` and warns.
 - On the next capability frame the dash activated (`OnActivated`), was asked `ShouldDeactivate` every frame,
