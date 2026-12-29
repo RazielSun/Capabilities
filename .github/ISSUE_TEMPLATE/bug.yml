@@ -1,0 +1,40 @@
+name: Bug
+description: A capability runs, blocks or orders differently from the contract, or the plugin does not build or load
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      description: "`VersionName` in `Capabilities.uplugin`, or the commit"
+      placeholder: 0.6.0
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and platform
+      placeholder: UE 5.9.0, Win64 (MSVC 14.x) / Linux / Mac
+    validations:
+      required: true
+  - type: textarea
+    id: capability
+    attributes:
+      label: The capabilities involved
+      description: The smallest capability classes (or the relevant overrides and settings) that show it.
+      render: cpp
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Steps from a fresh level if you can. For networking, the NetMode, the trust mode and listen or dedicated.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "`capabilities.Dump` output while it happens, `LogCapabilities` lines, or the build error"
+      render: text

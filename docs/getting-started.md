@@ -1,0 +1,176 @@
+# Getting started
+
+This page goes past the [README quick start](../README.md#quick-start): what the dash did, then a stun that blocks
+it, input from Enhanced Input, tuning in Blueprint, and a test for a capability of your own. The authoritative rules
+are in [contract.md](contract.md); this page shows them in use.
+
+## 1. What the quick start did
+
+- `AddDefaultCapability<UMyDashCapability>()` in the constructor recorded a class. `BeginPlay` of the
+  `UCapabilityComponent` created the instance and registered it with the world's `UCapabilitySystem`.
+- `bActivatesOnRequestOnly` made it sleep: the schedule skips it until a request, and `ShouldActivate` runs only in
+  the frame the request targets. `capabilities.Dump` shows it as sleeping.
+- `RequestCapability<UMyDashCapability>()` is a one-frame pulse. It never adds a capability; for a class the actor
+  does not have it returns `false` and warns.
+- On the next capability frame the dash activated (`OnActivated`), was asked `ShouldDeactivate` every frame,
+  including the first, and stopped after `Duration` (`OnDeactivated`), then went back to sleep.
+
+The rule to keep: whatever `OnActivated` changes, `OnDeactivated` restores. A capability that is removed, or whose
+actor is destroyed, is deactivated first.
+
+## 2. A stun that blocks the dash
+
+Capabilities never reference each other. They tag themselves, and other capabilities (or any code) block tags on the
+actor. Declare the tags once in your game module, here as native tags (a `Config/Tags/*.ini` file works too):
+
+```cpp
+// MyTags.h
+#pragma once
+#include "NativeGameplayTags.h"
+
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_Capability_Movement);
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_Capability_Movement_Dash);
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_State_Stunned);
+
+// MyTags.cpp
+#include "MyTags.h"
+
+UE_DEFINE_GAMEPLAY_TAG(TAG_Capability_Movement, "Capability.Movement");
+UE_DEFINE_GAMEPLAY_TAG(TAG_Capability_Movement_Dash, "Capability.Movement.Dash");
+UE_DEFINE_GAMEPLAY_TAG(TAG_State_Stunned, "State.Stunned");
+```
+
+Tag the dash in its constructor, and let a block end it early:
+
+```cpp
+CapabilityTags.AddTag(TAG_Capability_Movement_Dash);
+bDeactivateWhenBlocked = true;
+```
+
+A stun capability blocks the parent tag while it is active and publishes a state tag others can query:
+
+```cpp
+// MyStunCapability.h
+#pragma once
+
+#include "Capabilities/BaseCapability.h"
+#include "MyStunCapability.generated.h"
+
+UCLASS()
+class MYGAME_API UMyStunCapability : public UBaseCapability
+{
+	GENERATED_BODY()
+
+public:
+	UMyStunCapability()
+	{
+		TickGroup = ECapabilityTickGroup::Gameplay;
+		bActivatesOnRequestOnly = true;
+	}
+
+protected:
+	virtual bool ShouldActivate() const override { return true; }
+	virtual bool ShouldDeactivate() const override { return GetActiveDuration() >= 1.5f; }
+	virtual void OnActivated() override;
+	virtual void OnDeactivated() override;
+};
+
+// MyStunCapability.cpp
+#include "MyStunCapability.h"
+#include "Capabilities/CapabilityComponent.h"
+#include "MyTags.h"
+
+void UMyStunCapability::OnActivated()
+{
+	GetCapabilityComponent()->BlockCapabilities(TAG_Capability_Movement, this);
+	GetCapabilityComponent()->AddActiveTag(TAG_State_Stunned, this);
+}
+
+void UMyStunCapability::OnDeactivated()
+{
+	GetCapabilityComponent()->UnblockCapabilities(TAG_Capability_Movement, this);
+	GetCapabilityComponent()->RemoveActiveTag(TAG_State_Stunned, this);
+}
+```
+
+Add it next to the dash (`Capabilities->AddDefaultCapability<UMyStunCapability>();`) and an `Exec` function that
+requests it. Now `Stun` then `Dash` does nothing: the dash request expires in its frame because a blocker vetoes it,
+and it never fires late. `Dash` then `Stun` cuts the dash short. `capabilities.Dump` lists the matching
+blocker on the dash's row. Blocking `Capability.Movement` blocks every child (`Capability.Movement.Dash`, `.Sprint`, ...); blocking a child
+never blocks the parent. `Capabilities->HasActiveTag(TAG_State_Stunned)` answers "is it stunned?" for UI or AI.
+
+## 3. Input from Enhanced Input
+
+The actor binds input; capabilities never do. Give the character a `UCapabilityInputComponent` and two arrays:
+
+```cpp
+// in AMyCharacter
+UPROPERTY(VisibleAnywhere, Category = "Capabilities")
+TObjectPtr<UCapabilityInputComponent> CapabilityInput;   // CreateDefaultSubobject in the constructor
+
+UPROPERTY(EditDefaultsOnly, Category = "Capabilities")
+TArray<FCapabilityInputBinding> PulseBindings;           // Input action -> capability class to request
+
+UPROPERTY(EditDefaultsOnly, Category = "Capabilities")
+TArray<FCapabilityInputStateBinding> StateBindings;      // Input action -> input tag in the snapshot
+
+virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	CapabilityInput->BindInput(Cast<UEnhancedInputComponent>(PlayerInputComponent), PulseBindings, StateBindings);
+}
+```
+
+Fill the rows in the character's Blueprint defaults: `IA_Dash` with `Started` requests `UMyDashCapability`. A
+capability that needs held input or an axis (sprint, movement) reads the snapshot under a tag:
+`GetCapabilityInput()->IsActioning(Tag)`, `WasActionStarted(Tag)`, `GetAxis2D(Tag)`. Several capabilities can compete
+for one key: the first that wants it calls `ConsumeAction(Tag, this)` and later ones see no Started edge. A cutscene or a
+menu gates input with `SetInputFilter`. You still add the input mapping context yourself, as in any Enhanced Input
+project.
+
+## 4. Tuning in Blueprint
+
+Behaviour stays in C++; numbers can live in Blueprint. Instead of `AddDefaultCapability`, create an instance in the
+constructor:
+
+```cpp
+AMyCharacter::AMyCharacter(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
+{
+	Capabilities = CreateDefaultSubobject<UCapabilityComponent>(TEXT("Capabilities"));
+	Capabilities->CreateDefaultCapability<UMyDashCapability>(ObjectInitializer, TEXT("Dash"));
+}
+```
+
+The instance appears under the component's `InstancedCapabilities` in a Blueprint subclass, with its
+`EditDefaultsOnly` properties (`Duration`) editable. Designers can also add capability instances there. Two things
+to know:
+
+- A Blueprint saves its own copy of that list. A capability you later add in the C++ constructor with
+  `CreateDefaultCapability` does not appear in Blueprints saved before; untuned capabilities belong in
+  `AddDefaultCapability`, which every subclass picks up.
+- Renaming or moving a capability class needs a CoreRedirect in `Config/DefaultEngine.ini`, or Blueprints drop the
+  instance silently.
+
+## 5. Order between capabilities
+
+Each capability has a `TickGroup` (Input, BeforeMovement, Movement, ActionMovement in the engine's PrePhysics;
+LastMovement, Gameplay after physics; AfterGameplay after cameras) and a `TickGroupOrder` inside it. Ties are broken by
+registration order. The order is global: a Movement capability on one actor runs before a Gameplay capability on any
+other. Use groups for "before or after movement" and `TickGroupOrder` for the rare case inside a group; capabilities
+should not depend on finer order than that. See [contract.md](contract.md#scheduling).
+
+## 6. Testing a capability of your own
+
+The system can be ticked without a map or a running game. The plugin's own tests show the pattern
+(`Source/CapabilitiesTests/Private/CapabilitiesTestWorld.h`): create a `Game` world, spawn an actor with a
+`UCapabilityComponent`, call `BeginPlay` on the world's actors, then call
+`World->GetSubsystem<UCapabilitySystem>()->TickCapabilities(1.0f / 60.0f)` as many times as you need and assert on
+`IsActive()`, blockers and active tags. Copy that fixture into your own test module rather than depending on
+`CapabilitiesTests`, which is not a public API.
+
+## 7. Networking
+
+Leave it until the rest works, and read [networking.md](networking.md) first: it is experimental. In short, a
+capability with `NetMode = ECapabilityNetMode::Crumb` decides on the controlling machine and is replayed on the
+others; anything the other machines need goes in `PreActivation` params, never in local state read in
+`OnActivated`.

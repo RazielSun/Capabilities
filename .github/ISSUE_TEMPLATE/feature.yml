@@ -1,0 +1,21 @@
+name: Feature
+description: Something capabilities cannot express yet
+labels: [enhancement]
+body:
+  - type: textarea
+    id: case
+    attributes:
+      label: The case
+      description: The behaviours involved and what should happen between them. A real case moves a roadmap row up.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: The workaround in your own code, if any
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Where it would live
+      options: [Lifecycle or scheduling, Tags and blocking, Input, Debugging and tooling, Networking, Docs, Not sure]

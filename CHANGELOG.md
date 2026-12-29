@@ -1,0 +1,135 @@
+# Changelog
+
+Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
+
+## 0.6.0 — 2026-12-29
+
+First public release from its own repository. Breaking: `FindCapability<T>()` also returns subclasses (below);
+`FCapabilityPlayback::Enqueue(const FCapabilityCrumbBatch&)` and `UCapabilitySystem::FrameStartCycles` are gone.
+
+### Open-source preparation
+- MIT licence (`LICENSE`, file headers). README with install and quick start; the behaviour contract moved into the
+  plugin (`docs/contract.md`), networking into `docs/networking.md` and marked experimental with its known issues.
+- `Tools/cap_test.sh` / `cap_test_win64.ps1`: portable headless test runners. `net_win64.ps1` and `probe_win64.ps1`
+  take `CAP_HOSTS_ROOT` / `CAP_OUT_ROOT` and find engines through the registry or `UE_ROOT` instead of fixed paths.
+  The author's multi-host scripts (sync, package, scenario matrix, shared runner) are no longer shipped.
+- `Tools/check_plugin.py` builds the plugin alone in a throwaway project (editor, Development, Shipping) and runs its
+  tests; `Tools/check_headers.py` holds the engine-free checks CI runs. CONTRIBUTING, issue forms, a getting-started
+  guide, a roadmap, a schedule diagram and `Resources/Icon128.png`; `Config/FilterPlugin.ini` ships README, LICENSE,
+  CHANGELOG, docs and the probe sample in a packaged plugin.
+- `CapabilitiesTests` is an `Editor` module (was `UncookedOnly`); it never compiles into game targets either way.
+- Descriptor: `DocsURL`, `SupportURL`; the probe sample follows the plugin version.
+
+### Cleanup
+- Removed the unused `UCapabilitySystem::FrameStartCycles`, the input state's `ConsumedBy`, and the copying
+  `FCapabilityPlayback::Enqueue(const FCapabilityCrumbBatch&)` overload (take the crumbs instead). The debug snapshot
+  copies the schedule once.
+
+### Network fixes (experimental half)
+- A control client that drops its held crumbs (no channel beyond `MaxHeldCrumbs`) hands their seqs out again; the server
+  used to refuse every later crumb of the epoch as a jump above `MaxSeqJump`.
+- Payloads of queued crumbs (outgoing, held before BeginPlay, waiting for playback) are reported to the garbage
+  collector, so object references in them no longer dangle.
+- A `SetControlPlayer` override no longer outlives a pawn's possession; pawns always follow possession.
+- A late server rejection of a block or unblock undoes it only if no newer block or unblock of the same tag and key
+  followed.
+- Activations of unknown capability ids are no longer remembered as rejected (the set grew without bound).
+- Movement samples with a NaN rotation are refused; a sample the server corrects takes the server's velocity too.
+
+### Input
+- `UCapabilityInputComponent::BindInput` / `BindInputState` bind `FCapabilityInputBinding` and
+  `FCapabilityInputStateBinding` rows to Enhanced Input (they used to be structs only, every host wrote the binder);
+  `SetInputFilter` is the host's gate; `HandleInputStarted/Triggered/Stopped` take synthetic edges.
+
+### Core fixes
+- A movement component added after the owner's first prerequisite search is found (the search repeats when the
+  owner's component count changes); it used to be cached as missing forever.
+- A tuned `InstancedCapabilities` entry wins over a `DefaultCapabilities` class of the same exact type; the instance
+  used to be dropped with a warning.
+- A tag listener that claims a tag again while claims are cleaned up no longer receives that tag's stale falling edge.
+- A component that begins play again appends its capabilities after the ones already scheduled (`RegisterOrder` is
+  reset).
+- `CouldActivate()` is the blocker verdict only; it used to call the game's `ShouldActivate()`.
+- Test hooks (`-CapNetLog=`, `-CapTravel=`, `-CapQuitAfter=` ...) need `-CapTestHooks` as well, in every build that
+  compiles them in.
+
+### Fixes
+- Tick prerequisites are installed when a component registers, not first in LateUpdate.
+- Routed input is withheld from blocked capabilities, active ones included.
+- A replayed component works; activation requests and the re-entrant tick guard hold.
+- Unregistering after the system's Deinitialize no longer indexes the emptied schedule.
+- The sole-component check sees every sibling component; deactivation params are reset on shutdown and skip.
+
+### Core
+
+- `UCapabilityComponent::FindCapability<T>()` returns the exact class first, then the first subclass of `T`; it used to
+  match the exact class only, so a Blueprint or derived capability was invisible to it while hand-written `Cast` loops
+  found it (two lookup semantics). The non-template `FindCapability(TSubclassOf)` keeps exact matching. (2026-12-06)
+
+## 0.5.0 — 2026-11-18
+
+Not released on its own. The server now guards what a client control side sends, the
+trust model is explicit, and composition changes no longer cost a pass over the whole schedule.
+
+### Network: trust and hygiene
+- **Trust modes** (`ECapabilityNetTrust`, `UCapabilityComponent::NetTrust`, `capabilities.Net.Trusted`). Default is
+  **Validated**: the server refuses an activation its own network blocks forbid (a stun the client has not applied
+  yet, or never applies) and a crumb event of a capability that is not active there
+  (`UBaseCapability::bAllowEventsWhileInactive` opts out). **Trusted** (co-op) takes the control side's decisions as
+  they come. Both modes keep the hygiene below.
+- Server admission (`FCapabilityServerRelay`, plain data with its own tests):
+  - client batches above `capabilities.Net.MaxBatchCrumbs` (64) are dropped whole; senders split larger flushes;
+  - seqs must grow within an epoch, by at most `capabilities.Net.MaxSeqJump` (1024);
+  - control times are clamped: never back, never more than `capabilities.Net.TimeTolerance` (0.5 s) ahead of the
+    server's anchor for that control side (taken in the first 2 s of the epoch, movable by 0.5 s at most); movement
+    samples follow the same anchor;
+  - `Unblock` counts in the rate limit and is accepted only for a block that exists; it never creates an instigator
+    and an unknown one is not "undone" on the control side;
+  - deactivations of capabilities that are not active on the server are neither applied nor relayed (except the new
+    control side's publication at the start of an epoch);
+  - block keys longer than `capabilities.Net.MaxKeyLength` (64) are refused.
+- Names read from the wire are created only within `capabilities.Net.MaxWireNames` (4096 per process); names the
+  process already has always resolve. A refused name makes its crumb invalid (rejected on the server).
+- Instigators of network blocks (and unused server keys) are released with their last block.
+- Remote sides never hold a crumb longer than `capabilities.Net.MaxHold` (1 s) past its arrival.
+- `ServerSamples` is rate limited (half the send interval) and a client's movement mode is checked (`MOVE_Custom` only
+  with `UCapabilityMovementTrail::bAllowCustomMovementMode`).
+
+### Network: robustness
+- Two-way composition grace: a receiver keeps its previous crumb table for `CompositionGrace`, so a capability the
+  server grants at runtime no longer drops the client's batches until the client adds it; an undecodable batch from
+  the control client gets `ClientCompositionMismatch` back (full ids for a while, crumb state published again).
+- The crumb table is built once at the end of BeginPlay: default capabilities no longer count as a composition change
+  (actors used to send full ids for their first 2 s, short-lived ones always).
+- Batches carry a 3-bit wire format version (`CapabilityWire::Version` = 1); another version fails to read with an
+  error. The composition-mismatch error repeats every 10 s at most.
+- Sending splits large flushes (client: `MaxBatchCrumbs`, server: `capabilities.Net.RelayBatchCrumbs`); a control
+  client without a channel holds at most `capabilities.Net.MaxHeldCrumbs` (1024), then drops them and publishes its
+  crumb state when the channel returns. While a client decides, the server re-asserts `DORM_Awake` every frame (game
+  code may set dormancy later).
+
+### Core
+- `bActivatesOnRequestOnly` is enforced by the core: `ShouldActivate` runs only in the frame a request targets.
+- Schedule in blocks per (tick group, group order): adds append, removals leave holes compacted per block, so a spawn or
+  destroy no longer touches every scheduled capability. `GetScheduledCapabilities()` returns a copy;
+  `GetNumScheduled()`.
+- Fewer crumb copies (RPC parameters decoded and moved in place, queue and relay take crumbs by move), the snapshot's
+  arrays are rebuilt only when the active set or blocks changed, net-id lookups are binary and log arguments are not
+  evaluated with the log off.
+- PrePhysics prerequisites on local controllers are released when a pawn is unpossessed (counted per controller).
+- Activations applied from a snapshot carry the playback time instead of 0.
+- `CapabilityDebug::Collect` no longer calls `ShouldActivate` (game code); `bCouldActivate` means "no blocker".
+
+### Tests and tools
+- Test tags (`CapTest.*`) moved out of `Config/Tags` into `Source/CapabilitiesTests/Tags` and are registered by the
+  specs when they first run: hosts, pickers and packaged builds no longer carry them.
+- New specs: `Core.ServerRelay`, `Core.WireHostile`, `Core.WireNames`, `Core.CompositionAtBeginPlay`,
+  `Core.RequestOnlyGate`, `Core.HoldLimit`, `Core.MovementMode`, `Net.MaliciousClient`, `Net.StunVsSprint`,
+  `Net.RuntimeGrant`, `Net.ServerChunks`, `Net.KeepAwake`; bench `Perf.Churn` (spawn/destroy every frame on a 1000 x 20
+  background). Net specs run a test-world component as a server for a remote control side (`TestActAsServerFor`).
+- `net_win64.ps1 -Warmup <s>` for slow process starts.
+
+## 0.4.0
+
+Not released on its own: sleeping capabilities, hashed claims, compact wire, initial-only snapshot,
+component split, composition hash.

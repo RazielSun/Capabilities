@@ -1,0 +1,180 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Capabilities/CapabilityTypes.h"
+#include "Engine/EngineBaseTypes.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "UObject/ObjectKey.h"
+
+#include "CapabilitySystem.generated.h"
+
+class AController;
+class UBaseCapability;
+class UCapabilityComponent;
+class UCapabilitySystem;
+
+/** One engine tick function per frame phase; see ECapabilityPhase. */
+struct FCapabilityPhaseTickFunction : public FTickFunction
+{
+	UCapabilitySystem* System = nullptr;
+	ECapabilityPhase Phase = ECapabilityPhase::PrePhysics;
+
+	virtual void ExecuteTick(float DeltaTime, ELevelTick TickType, ENamedThreads::Type CurrentThread,
+		const FGraphEventRef& MyCompletionGraphEvent) override;
+	virtual FString DiagnosticMessage() override;
+	virtual FName DiagnosticContext(bool bDetailed) override;
+};
+
+template <>
+struct TStructOpsTypeTraits<FCapabilityPhaseTickFunction> : public TStructOpsTypeTraitsBase2<FCapabilityPhaseTickFunction>
+{
+	enum { WithCopy = false };
+};
+
+/**
+ * One run of the schedule: the capabilities of one (tick group, group order), in registration order. Adds append, a
+ * removal leaves a hole (skipped like a sleeper) and the block compacts itself once a quarter of it is holes, so a
+ * composition change costs the blocks it touches, not the whole schedule.
+ */
+USTRUCT()
+struct FCapabilityScheduleBlock
+{
+	GENERATED_BODY()
+
+	uint8 Group = 0;
+	int32 Order = 0;
+	/** Null = hole (a removed capability). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBaseCapability>> Slots;
+	/** Parallel to Slots: 0 = sleeping or hole (skipped without touching the capability object). */
+	TArray<uint8> Awake;
+	int32 Holes = 0;
+};
+
+/** Rolling cost of the capability schedule on this machine. */
+struct FCapabilityScheduleStats
+{
+	double LastFrameMs = 0.0;
+	double AvgFrameMs = 0.0;
+	double MaxFrameMs = 0.0;
+	uint64 Frames = 0;
+};
+
+UCLASS()
+class CAPABILITIES_API UCapabilitySystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+	/** Fallback driver: only used when the phase tick functions are not registered or the legacy cvar is set. */
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
+	void RegisterComponent(UCapabilityComponent* Component);
+	void UnregisterComponent(UCapabilityComponent* Component);
+	void RegisterNetComponent(UCapabilityComponent* Component);
+	void RegisterCapability(UBaseCapability* Capability);
+	void UnregisterCapability(UBaseCapability* Capability);
+
+	/** Runs every phase back to back (tests, legacy tickable mode). */
+	void TickCapabilities(float DeltaTime);
+	void TickPhase(ECapabilityPhase Phase, float DeltaTime);
+
+	/** The schedule in order (a copy; capabilities removed this frame are no longer in it). */
+	TArray<UBaseCapability*> GetScheduledCapabilities() const;
+	int32 GetNumScheduled() const { return NumScheduled; }
+	int32 GetNumPendingAdds() const { return PendingAdds.Num(); }
+	uint64 GetFrameSerial() const { return FrameSerial; }
+	uint64 GetRequestTargetSerial() const { return FrameSerial + 1; }
+	bool UsesPhaseTicks() const;
+	const FCapabilityScheduleStats& GetStats() const { return Stats; }
+	const TSet<TObjectPtr<UCapabilityComponent>>& GetNetComponents() const { return NetComponents; }
+	/** Sum of the schedule's frame deltas (sleeping capabilities measure their idle time with it). */
+	double GetScheduleTime() const { return ScheduleTime; }
+	/** Scheduled capabilities that are not sleeping (O(n), for stats and tests). */
+	int32 CountAwake() const;
+	/** UBaseCapability::Sleep/Wake: flips the capability's slot in the awake mask. */
+	void SetScheduleSlotAwake(UBaseCapability* Capability, bool bAwake);
+
+private:
+	void EnsurePhaseTicks();
+	void FlushPendingMutations();
+	void MergePendingAdds();
+	void ComputePhaseRanges();
+	/** Block of a (group, order), created (and placed in the order) on first use. */
+	int32 FindOrAddBlock(uint8 Group, int32 Order);
+	void CompactBlock(int32 BlockIndex);
+	void RefreshPrerequisites();
+	/** Movement and local-controller tick prerequisites of one component. */
+	void RefreshPrerequisitesOf(UCapabilityComponent& Component);
+	/** PrePhysics waits for a local controller while any component's pawn is possessed by it (counted per controller). */
+	void RetainControllerPrereq(AController* Controller);
+	void ReleaseControllerPrereq(const FObjectKey& Key);
+	void NetPreFrame();
+	void NetPostFrame();
+	void EndFrameStats();
+	static void AccumulateNetStats(FCapabilityNetStats& Into, const FCapabilityNetStats& From);
+
+	/**
+	 * Component sets are iterated while user code runs (OnActivated, OnCrumbEvent, OnActiveTagChanged), which may
+	 * spawn or destroy actors with capability components: registrations made meanwhile are applied after the loop.
+	 */
+	struct FComponentIterationScope
+	{
+		explicit FComponentIterationScope(UCapabilitySystem& InSystem) : System(InSystem) { ++System.ComponentIterationDepth; }
+		~FComponentIterationScope();
+		UCapabilitySystem& System;
+	};
+	enum class EComponentOp : uint8 { Register, Unregister, RegisterNet };
+	void ApplyComponentOp(UCapabilityComponent* Component, EComponentOp Op);
+	void FlushDeferredComponentOps();
+
+	/** Blocks never move (a capability keeps its block index); BlockOrder lists them in schedule order. */
+	UPROPERTY(Transient)
+	TArray<FCapabilityScheduleBlock> Blocks;
+	TArray<int32> BlockOrder;
+	TMap<uint64, int32> BlockByKey;
+	/** Blocks with holes, compacted at the next frame start when worth it. */
+	TArray<int32> HoledBlocks;
+	int32 NumScheduled = 0;
+	double ScheduleTime = 0.0;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBaseCapability>> PendingAdds;
+	UPROPERTY(Transient)
+	TSet<TObjectPtr<UCapabilityComponent>> RegisteredComponents;
+	UPROPERTY(Transient)
+	TSet<TObjectPtr<UCapabilityComponent>> NetComponents;
+
+	/** Not a UPROPERTY: only filled and drained within one iteration scope (no GC can run in between). */
+	TArray<TPair<TObjectPtr<UCapabilityComponent>, EComponentOp>> DeferredComponentOps;
+	int32 ComponentIterationDepth = 0;
+	bool bStateDumped = false;
+
+	FCapabilityPhaseTickFunction PhaseTicks[static_cast<int32>(ECapabilityPhase::Num)];
+	/** Ranges of BlockOrder per phase. */
+	int32 PhaseBegin[static_cast<int32>(ECapabilityPhase::Num) + 1] = {};
+
+	uint64 FrameSerial = 0;
+	uint64 NextRegisterOrder = 0;
+	bool bTickingCapabilities = false;
+	/** Set for a whole TickPhase (pruning, slots, net callbacks): the re-entry guard. */
+	bool bInTickPhase = false;
+	bool bRangesDirty = true;
+	bool bPhaseTicksRegistered = false;
+	bool bFrameOpen = false;
+
+	double FrameAccumMs = 0.0;
+	double StatsWindowStart = 0.0;
+	double StatsWindowMax = 0.0;
+	FCapabilityScheduleStats Stats;
+	/** Net counters of components already unregistered (destroyed projectiles, travelled pawns). */
+	FCapabilityNetStats RetiredNetStats;
+	/** Local controllers PrePhysics depends on, with the number of components that need each (L4: released on unpossess). */
+	TMap<FObjectKey, int32> ControllerPrereqRefs;
+};

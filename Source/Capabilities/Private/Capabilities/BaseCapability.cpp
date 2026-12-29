@@ -1,0 +1,438 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#include "Capabilities/BaseCapability.h"
+
+#include "Capabilities/CapabilityComponent.h"
+#include "Capabilities/CapabilityInputComponent.h"
+#include "Capabilities/CapabilitySystem.h"
+#include "Capabilities/CapabilityTagClaims.h"
+#include "Capabilities/CapabilityTestHooks.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "InputActionValue.h"
+#include "VisualLogger/VisualLogger.h"
+
+DEFINE_LOG_CATEGORY(LogCapabilities);
+
+ECapabilityPhase GetCapabilityPhase(ECapabilityTickGroup Group)
+{
+	if (Group <= ECapabilityTickGroup::ActionMovement)
+	{
+		return ECapabilityPhase::PrePhysics;
+	}
+	if (Group <= ECapabilityTickGroup::Gameplay)
+	{
+		return ECapabilityPhase::PostPhysics;
+	}
+	return ECapabilityPhase::LateUpdate;
+}
+
+void UBaseCapability::Initialize(AActor* InOwnerActor, UCapabilityComponent* InCapabilityComp)
+{
+	OwnerActor = InOwnerActor;
+	CapabilityComp = InCapabilityComp;
+}
+
+void UBaseCapability::Shutdown()
+{
+	DeactivationParams = FCapabilityDeactivationParams(); // never the previous deactivation's params
+	SetCapabilityActive(false);
+	OwnerActor = nullptr;
+	CapabilityComp = nullptr;
+}
+
+bool UBaseCapability::CouldActivate() const
+{
+	// Only the blocker verdict: ShouldActivate belongs to the schedule (it may read per-frame state or consume input).
+	return CapabilityComp && CapabilityComp->CanActivate(this);
+}
+
+bool UBaseCapability::HasControl() const
+{
+	return !CapabilityComp || CapabilityComp->HasControl();
+}
+
+UCapabilitySystem* UBaseCapability::GetSystem() const
+{
+	if (UCapabilitySystem* System = CachedSystem.Get())
+	{
+		return System;
+	}
+	const UWorld* World = CapabilityComp ? CapabilityComp->GetWorld() : nullptr;
+	return World ? World->GetSubsystem<UCapabilitySystem>() : nullptr;
+}
+
+void UBaseCapability::RequestActivation()
+{
+	check(IsInGameThread());
+	if (bActive || bPendingRemoval || !CapabilityComp)
+	{
+		return;
+	}
+	if (const UCapabilitySystem* System = GetSystem())
+	{
+		// Two slots: a request still due this frame or later keeps its frame, and a request for a later frame waits
+		// beside it. One slot let a next-frame request overwrite a pending current one and starve it.
+		const uint64 Target = System->GetRequestTargetSerial();
+		if (RequestedSerial >= System->GetFrameSerial() && RequestedSerial != 0 && RequestedSerial != Target)
+		{
+			FollowingRequestSerial = Target;
+		}
+		else
+		{
+			RequestedSerial = Target;
+		}
+	}
+	Wake();
+}
+
+float UBaseCapability::GetDeactiveDuration() const
+{
+	if (!bSleeping)
+	{
+		return DeactiveDuration;
+	}
+	const UCapabilitySystem* System = GetSystem();
+	const double Slept = System ? System->GetScheduleTime() - SleepStartTime : 0.0;
+	return DeactiveDuration + static_cast<float>(Slept) * (OwnerActor ? OwnerActor->CustomTimeDilation : 1.0f);
+}
+
+void UBaseCapability::Sleep()
+{
+	UCapabilitySystem* System = GetSystem();
+	if (bSleeping || !bScheduled || !System)
+	{
+		return; // a capability waiting for its first schedule slot runs once before it may sleep
+	}
+	bSleeping = true;
+	SleepStartTime = System->GetScheduleTime();
+	System->SetScheduleSlotAwake(this, false);
+}
+
+void UBaseCapability::Wake()
+{
+	if (!bSleeping)
+	{
+		return;
+	}
+	bSleeping = false;
+	if (UCapabilitySystem* System = GetSystem())
+	{
+		// The schedule time includes the current frame: its slot must not add that frame again (WakeSerial).
+		DeactiveDuration += static_cast<float>(System->GetScheduleTime() - SleepStartTime) * (OwnerActor ? OwnerActor->CustomTimeDilation : 1.0f);
+		WakeSerial = System->GetFrameSerial();
+		System->SetScheduleSlotAwake(this, true);
+	}
+}
+
+void UBaseCapability::MaybeSleep(EDecision Decision)
+{
+	switch (Decision)
+	{
+	case EDecision::Skip:
+	case EDecision::Replay:
+		// Nothing to decide on this machine: woken by a replayed activation, a control change or going offline.
+		Sleep();
+		return;
+	case EDecision::Decide:
+		if (bActivatesOnRequestOnly)
+		{
+			const UCapabilitySystem* System = GetSystem();
+			if (!System || FMath::Max(RequestedSerial, FollowingRequestSerial) <= System->GetFrameSerial())
+			{
+				Sleep(); // no request pending for a later frame
+			}
+		}
+		return;
+	}
+}
+
+const TArray<FGameplayTag, TInlineAllocator<8>>& UBaseCapability::GetExpandedTags() const
+{
+	if (ExpandedTagsSource != CapabilityTags.Num())
+	{
+		FCapabilityTagClaims::ExpandWithParents(CapabilityTags, ExpandedTags);
+		ExpandedTagsSource = CapabilityTags.Num();
+		BlockCacheGeneration = 0;
+	}
+	return ExpandedTags;
+}
+
+bool UBaseCapability::IsBlockedByClaims(const FCapabilityTagClaims& Claims) const
+{
+	GetExpandedTags();
+	if (BlockCacheGeneration != Claims.Generation())
+	{
+		bBlockCache = Claims.IsAnyBlocked(ExpandedTags);
+		BlockCacheGeneration = Claims.Generation();
+	}
+	return bBlockCache;
+}
+
+bool UBaseCapability::WasActivationRequestedThisFrame() const
+{
+	check(IsInGameThread());
+	if (!CapabilityComp || (RequestedSerial == 0 && FollowingRequestSerial == 0))
+	{
+		return false;
+	}
+	const UCapabilitySystem* System = GetSystem();
+	return System && (RequestedSerial == System->GetFrameSerial() || FollowingRequestSerial == System->GetFrameSerial());
+}
+
+bool UBaseCapability::ShouldActivate() const { return false; }
+bool UBaseCapability::ShouldDeactivate() const { return false; }
+bool UBaseCapability::IsBlockedNow() const { return CapabilityComp && !CapabilityComp->CanActivate(this); }
+void UBaseCapability::ResetForNewPlay()
+{
+	// Per-play bookkeeping only: authored settings stay. Shutdown already left it inactive and detached.
+	RequestedSerial = FollowingRequestSerial = WakeSerial = 0;
+	ActiveDuration = DeactiveDuration = PollCountdown = 0.0f;
+	bActive = bPendingRemoval = bSleeping = bScheduled = bQueuedForSchedule = false;
+	CachedSystem.Reset();
+	CachedInput.Reset();
+	bInputLookedUp = false;
+	ActivationSeq = 0;
+	ScheduleBlock = ScheduleIndex = INDEX_NONE;
+	SleepStartTime = 0.0;
+	ExpandedTagsSource = -1;
+	BlockCacheGeneration = 0;
+	bBlockCache = false;
+	CrumbIndex = INDEX_NONE;
+	// A new play registers again and appends after every capability already in the schedule.
+	RegisterOrder = 0;
+}
+
+void UBaseCapability::OnActivated() {}
+void UBaseCapability::TickActive(float DeltaTime) {}
+void UBaseCapability::OnDeactivated() {}
+void UBaseCapability::HandleInput(FGameplayTag InputTag, const FInputActionValue& Value) {}
+
+UCapabilityInputComponent* UBaseCapability::GetCapabilityInput() const
+{
+	if (!bInputLookedUp && OwnerActor)
+	{
+		CachedInput = OwnerActor->FindComponentByClass<UCapabilityInputComponent>();
+		bInputLookedUp = true;
+	}
+	return CachedInput.Get();
+}
+
+void UBaseCapability::CrumbEvent(FName EventName, const FInstancedStruct& Payload)
+{
+	check(IsInGameThread());
+	if (!CapabilityComp || !CapabilityComp->IsNetworked())
+	{
+		OnCrumbEvent(EventName, Payload);
+		return;
+	}
+	switch (NetMode)
+	{
+	case ECapabilityNetMode::Crumb:
+		if (!HasControl())
+		{
+			return; // remote sides receive the event from the trail; a remote call is a no-op by design
+		}
+		CapabilityComp->EmitCrumb(ECapabilityCrumbKind::Event, this, EventName, FGameplayTag(), Payload);
+		OnCrumbEvent(EventName, Payload);
+		return;
+	case ECapabilityNetMode::ControlOnly:
+		if (HasControl())
+		{
+			OnCrumbEvent(EventName, Payload);
+		}
+		return;
+	case ECapabilityNetMode::AuthorityOnly:
+		if (OwnerActor && OwnerActor->HasAuthority())
+		{
+			OnCrumbEvent(EventName, Payload);
+		}
+		return;
+	default:
+		OnCrumbEvent(EventName, Payload);
+		return;
+	}
+}
+
+UBaseCapability::EDecision UBaseCapability::GetDecision() const
+{
+	if (!CapabilityComp || !CapabilityComp->IsNetworked())
+	{
+		return EDecision::Decide;
+	}
+	switch (NetMode)
+	{
+	case ECapabilityNetMode::ControlOnly:
+		return CapabilityComp->HasControl() ? EDecision::Decide : EDecision::Skip;
+	case ECapabilityNetMode::AuthorityOnly:
+		return OwnerActor && OwnerActor->HasAuthority() ? EDecision::Decide : EDecision::Skip;
+	case ECapabilityNetMode::Crumb:
+		return CapabilityComp->HasControl() ? EDecision::Decide : EDecision::Replay;
+	default:
+		return EDecision::Decide;
+	}
+}
+
+void UBaseCapability::SetCapabilityActive(bool bNewActive)
+{
+	if (bActive == bNewActive)
+	{
+		return;
+	}
+
+	bActive = bNewActive;
+	if (bActive)
+	{
+		Wake(); // replayed activations, snapshots and decisions alike: an active capability always ticks
+		ActiveDuration = 0.0f;
+		UE_VLOG(OwnerActor, LogCapabilities, Verbose, TEXT("Activated %s%s"), *GetClass()->GetName(), ActivationParams.bReplayed ? TEXT(" (replayed)") : TEXT(""));
+		OnActivated();
+	}
+	else
+	{
+		DeactiveDuration = 0.0f;
+		UE_VLOG(OwnerActor, LogCapabilities, Verbose, TEXT("Deactivated %s%s"), *GetClass()->GetName(), DeactivationParams.bReplayed ? TEXT(" (replayed)") : TEXT(""));
+		OnDeactivated();
+	}
+}
+
+void UBaseCapability::ActivateFromDecision()
+{
+	FCapabilityActivationParams Params;
+	Params.ControlTime = CapabilityComp->GetControlTimeNow();
+	PreActivation(Params);
+	ActivationParams = MoveTemp(Params);
+	ActivationSeq = 0;
+	if (NetMode == ECapabilityNetMode::Crumb && CapabilityComp->IsNetworked())
+	{
+		// Emit first so events raised inside OnActivated follow the activation in the trail.
+		ActivationSeq = CapabilityComp->EmitCrumb(ECapabilityCrumbKind::Activate, this, NAME_None, FGameplayTag(), ActivationParams.Payload);
+	}
+	SetCapabilityActive(true);
+}
+
+void UBaseCapability::DeactivateFromDecision(bool bBlocked)
+{
+	FCapabilityDeactivationParams Params;
+	Params.ControlTime = CapabilityComp->GetControlTimeNow();
+	Params.bBlocked = bBlocked;
+	PreDeactivation(Params);
+	DeactivationParams = MoveTemp(Params);
+	if (NetMode == ECapabilityNetMode::Crumb && CapabilityComp->IsNetworked())
+	{
+		CapabilityComp->EmitCrumb(ECapabilityCrumbKind::Deactivate, this, NAME_None, FGameplayTag(), DeactivationParams.Payload);
+	}
+	SetCapabilityActive(false);
+}
+
+void UBaseCapability::ApplyReplayedActivation(const FCapabilityCrumb& Crumb)
+{
+	if (bActive || bPendingRemoval)
+	{
+		return;
+	}
+	ActivationParams.Payload = Crumb.Payload;
+	ActivationParams.ControlTime = Crumb.ControlTime;
+	ActivationParams.bReplayed = true;
+	SetCapabilityActive(true);
+}
+
+void UBaseCapability::ApplyReplayedDeactivation(const FCapabilityCrumb& Crumb)
+{
+	if (!bActive)
+	{
+		return;
+	}
+	DeactivationParams.Payload = Crumb.Payload;
+	DeactivationParams.ControlTime = Crumb.ControlTime;
+	DeactivationParams.bReplayed = true;
+	DeactivationParams.bBlocked = false;
+	DeactivationParams.bRejected = false;
+	SetCapabilityActive(false);
+}
+
+void UBaseCapability::ApplyRejectedActivation()
+{
+	if (!bActive)
+	{
+		return;
+	}
+	DeactivationParams = FCapabilityDeactivationParams();
+	DeactivationParams.ControlTime = CapabilityComp ? CapabilityComp->GetControlTimeNow() : 0.0;
+	DeactivationParams.bRejected = true;
+	UE_VLOG(OwnerActor, LogCapabilities, Log, TEXT("Activation of %s rejected by the server"), *GetClass()->GetName());
+	SetCapabilityActive(false);
+}
+
+void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
+{
+	if (bPendingRemoval || !CapabilityComp || CapabilityComp->IsEndingPlay())
+	{
+		return;
+	}
+
+	const EDecision Decision = GetDecision();
+	if (Decision == EDecision::Skip)
+	{
+		// Control or authority moved away from this machine: stop locally, nothing to sync.
+		if (bActive) DeactivationParams = FCapabilityDeactivationParams(); // never the previous deactivation's params
+		SetCapabilityActive(false);
+		MaybeSleep(Decision);
+		return;
+	}
+
+	const float Dilated = DeltaTime * (OwnerActor ? OwnerActor->CustomTimeDilation : 1.0f);
+	// Test hook: crumb capabilities stop deciding so every process converges before the state dump.
+	if (Decision == EDecision::Decide && !(NetMode == ECapabilityNetMode::Crumb && CapabilityTestHooks::IsQuiescing()))
+	{
+		bool bPoll = !bActive;
+		if (bPoll && bActivatesOnRequestOnly && !WasActivationRequestedThisFrame())
+		{
+			bPoll = false; // woken for another reason (control change, offline, first frame): no request, no decision
+		}
+		else if (bPoll && InactivePollInterval > 0.0f && !WasActivationRequestedThisFrame())
+		{
+			PollCountdown -= Dilated;
+			bPoll = PollCountdown <= 0.0f;
+			if (bPoll)
+			{
+				PollCountdown = InactivePollInterval;
+			}
+		}
+		if (bPoll && CapabilityComp->CanActivate(this) && ShouldActivate())
+		{
+			ActivateFromDecision();
+		}
+		if (bPendingRemoval)
+		{
+			return;
+		}
+		if (bActive)
+		{
+			const bool bBlocked = bDeactivateWhenBlocked && IsBlockedNow();
+			if (bBlocked || ShouldDeactivate())
+			{
+				DeactivateFromDecision(bBlocked);
+			}
+		}
+		if (bPendingRemoval)
+		{
+			return;
+		}
+	}
+
+	if (bActive)
+	{
+		ActiveDuration += Dilated;
+		TickActive(Dilated);
+		return;
+	}
+	if (WakeSerial != FrameSerial)
+	{
+		DeactiveDuration += Dilated;
+	}
+	if ((Decision != EDecision::Decide || bActivatesOnRequestOnly) && !bPendingRemoval && CapabilityComp && !CapabilityComp->IsEndingPlay())
+	{
+		MaybeSleep(Decision);
+	}
+}

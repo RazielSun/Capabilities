@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Getting started
+    url: https://github.com/RazielSun/Capabilities/blob/main/docs/getting-started.md
+    about: The common setups, before you open an issue
+  - name: Roadmap
+    url: https://github.com/RazielSun/Capabilities/blob/main/docs/roadmap.md
+    about: Directions already considered, and what would move them

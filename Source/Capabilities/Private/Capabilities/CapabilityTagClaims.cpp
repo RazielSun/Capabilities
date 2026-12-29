@@ -1,0 +1,255 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#include "Capabilities/CapabilityTagClaims.h"
+
+#include "GameplayTagsManager.h"
+
+namespace
+{
+	/** Calls Visit for the tag and every parent, child to root, without allocating. */
+	template <typename FVisit>
+	bool VisitTagAndParents(FGameplayTag Tag, FVisit&& Visit)
+	{
+		if (!Tag.IsValid())
+		{
+			return false;
+		}
+		TSharedPtr<FGameplayTagNode> Node = UGameplayTagsManager::Get().FindTagNode(Tag);
+		if (!Node.IsValid())
+		{
+			return Visit(Tag); // not registered (should not happen for valid tags): the tag itself only
+		}
+		for (const FGameplayTagNode* It = Node.Get(); It; It = It->GetParentTagNode().Get())
+		{
+			const FGameplayTag Current = It->GetCompleteTag();
+			if (!Current.IsValid())
+			{
+				break; // the manager's root node
+			}
+			if (Visit(Current))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
+void FCapabilityTagClaims::ExpandWithParents(const FGameplayTagContainer& Tags, TArray<FGameplayTag, TInlineAllocator<8>>& Out)
+{
+	Out.Reset();
+	for (const FGameplayTag& Tag : Tags)
+	{
+		VisitTagAndParents(Tag, [&Out](FGameplayTag Current) {
+			Out.AddUnique(Current);
+			return false;
+		});
+	}
+}
+
+void FCapabilityTagClaims::AddBlock(FGameplayTag Tag, UObject* Instigator)
+{
+	FCapabilityTagEntry& Entry = Blocked.FindOrAdd(Tag);
+	if (Entry.Instigators.IsEmpty())
+	{
+		++BlockGeneration;
+	}
+	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
+}
+
+void FCapabilityTagClaims::RemoveBlock(FGameplayTag Tag, UObject* Instigator)
+{
+	if (FCapabilityTagEntry* Entry = Blocked.Find(Tag))
+	{
+		Entry->Instigators.Remove(FCapabilityInstigator(Instigator));
+		if (Entry->Instigators.IsEmpty())
+		{
+			Blocked.Remove(Tag);
+			++BlockGeneration;
+		}
+	}
+}
+
+bool FCapabilityTagClaims::IsTagBlocked(FGameplayTag CapabilityTag) const
+{
+	if (Blocked.IsEmpty())
+	{
+		return false;
+	}
+	return VisitTagAndParents(CapabilityTag, [this](FGameplayTag Current) { return Blocked.Contains(Current); });
+}
+
+bool FCapabilityTagClaims::IsAnyBlocked(TConstArrayView<FGameplayTag> ExpandedTags) const
+{
+	if (Blocked.IsEmpty())
+	{
+		return false;
+	}
+	for (const FGameplayTag& Tag : ExpandedTags)
+	{
+		if (Blocked.Contains(Tag))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void FCapabilityTagClaims::OnActiveKey(FGameplayTag Tag, int32 Delta)
+{
+	VisitTagAndParents(Tag, [this, Delta](FGameplayTag Current) {
+		int32& Count = ActiveWithParents.FindOrAdd(Current);
+		Count += Delta;
+		if (Count <= 0)
+		{
+			ActiveWithParents.Remove(Current);
+		}
+		return false;
+	});
+}
+
+bool FCapabilityTagClaims::AddActive(FGameplayTag Tag, UObject* Instigator)
+{
+	FCapabilityTagEntry& Entry = Active.FindOrAdd(Tag);
+	const bool bBecameActive = Entry.Instigators.IsEmpty();
+	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
+	if (bBecameActive)
+	{
+		OnActiveKey(Tag, 1);
+	}
+	return bBecameActive;
+}
+
+bool FCapabilityTagClaims::RemoveActive(FGameplayTag Tag, UObject* Instigator)
+{
+	FCapabilityTagEntry* Entry = Active.Find(Tag);
+	if (!Entry)
+	{
+		return false;
+	}
+	Entry->Instigators.Remove(FCapabilityInstigator(Instigator));
+	if (!Entry->Instigators.IsEmpty())
+	{
+		return false;
+	}
+	Active.Remove(Tag);
+	OnActiveKey(Tag, -1);
+	return true;
+}
+
+bool FCapabilityTagClaims::HasActiveTag(FGameplayTag QueryTag) const
+{
+	return QueryTag.IsValid() && ActiveWithParents.Contains(QueryTag);
+}
+
+int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void(FGameplayTag Tag)> OnActiveCleared)
+{
+	int32 Dropped = 0;
+	for (auto It = Blocked.CreateIterator(); It; ++It)
+	{
+		Dropped += It.Value().Instigators.RemoveAll([&](const FCapabilityInstigator& Claim) {
+			if (Claim.Instigator.IsValid())
+			{
+				return false;
+			}
+			UE_LOG(LogCapabilities, Warning, TEXT("Pruned stale blocker claim from %s for %s on %s."), *Claim.InstigatorName.ToString(),
+				*It.Key().ToString(), OwnerName);
+			return true;
+		});
+		if (It.Value().Instigators.IsEmpty())
+		{
+			It.RemoveCurrent();
+			++BlockGeneration;
+		}
+	}
+	TArray<FGameplayTag, TInlineAllocator<4>> Cleared;
+	for (auto It = Active.CreateIterator(); It; ++It)
+	{
+		Dropped += It.Value().Instigators.RemoveAll([&](const FCapabilityInstigator& Claim) {
+			if (Claim.Instigator.IsValid())
+			{
+				return false;
+			}
+			UE_LOG(LogCapabilities, Warning, TEXT("Pruned stale active tag claim from %s for %s on %s."), *Claim.InstigatorName.ToString(),
+				*It.Key().ToString(), OwnerName);
+			return true;
+		});
+		if (It.Value().Instigators.IsEmpty())
+		{
+			Cleared.Add(It.Key());
+			It.RemoveCurrent();
+		}
+	}
+	for (const FGameplayTag& Tag : Cleared)
+	{
+		OnActiveKey(Tag, -1);
+	}
+	for (const FGameplayTag& Tag : Cleared)
+	{
+		// A listener of an earlier tag may have claimed this one again: its falling edge is stale then.
+		if (!Active.Contains(Tag))
+		{
+			OnActiveCleared(Tag);
+		}
+	}
+	return Dropped;
+}
+
+void FCapabilityTagClaims::RemoveAllBy(UObject* Instigator, const TCHAR* OwnerName, TFunctionRef<void(FGameplayTag Tag)> OnActiveCleared)
+{
+	if (!Instigator)
+	{
+		return;
+	}
+	const FCapabilityInstigator Claim(Instigator);
+	for (auto It = Blocked.CreateIterator(); It; ++It)
+	{
+		if (It.Value().Instigators.Remove(Claim) > 0)
+		{
+			UE_LOG(LogCapabilities, Warning, TEXT("Capability %s left residual blocker claim for %s on %s."), *GetNameSafe(Instigator->GetClass()),
+				*It.Key().ToString(), OwnerName);
+			if (It.Value().Instigators.IsEmpty())
+			{
+				It.RemoveCurrent();
+				++BlockGeneration;
+			}
+		}
+	}
+	TArray<FGameplayTag, TInlineAllocator<4>> Cleared;
+	for (auto It = Active.CreateIterator(); It; ++It)
+	{
+		if (It.Value().Instigators.Remove(Claim) > 0)
+		{
+			UE_LOG(LogCapabilities, Warning, TEXT("Capability %s left residual active tag claim for %s on %s."), *GetNameSafe(Instigator->GetClass()),
+				*It.Key().ToString(), OwnerName);
+			if (It.Value().Instigators.IsEmpty())
+			{
+				Cleared.Add(It.Key());
+				It.RemoveCurrent();
+			}
+		}
+	}
+	for (const FGameplayTag& Tag : Cleared)
+	{
+		OnActiveKey(Tag, -1);
+	}
+	for (const FGameplayTag& Tag : Cleared)
+	{
+		// A listener of an earlier tag may have claimed this one again: its falling edge is stale then.
+		if (!Active.Contains(Tag))
+		{
+			OnActiveCleared(Tag);
+		}
+	}
+}
+
+void FCapabilityTagClaims::Reset()
+{
+	if (!Blocked.IsEmpty())
+	{
+		++BlockGeneration;
+	}
+	Blocked.Reset();
+	Active.Reset();
+	ActiveWithParents.Reset();
+}

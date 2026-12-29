@@ -1,0 +1,58 @@
+# Roadmap
+
+Directions Capabilities could grow in. Each row is marked:
+
+- **Planned**: the author has decided to do it.
+- **Idea**: worth doing when a real project needs it; no date and no promise.
+- **Known issue**: something wrong or unfinished today, listed so nobody is surprised by it.
+
+Nothing is planned for a date. The plugin grows from what the game it was built for needs, so most rows below wait
+for a trigger: a project that hits the problem. If one of them is your problem, open an issue with the case; that is
+what moves a row up.
+
+## Core
+
+| Direction | Status | Trigger or note |
+|---|---|---|
+| Blocker matching written once (it exists three times: claims, debug snapshot, host helpers) | Known issue | found by a code review in 2026-12; behaviour is the same in each copy |
+| Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | same review; measure with `Capabilities.Perf` before and after |
+| Request latency independent of tick order | Known issue | how soon a request takes effect depends on where in the engine frame it is made |
+| `FGameplayTagQuery` blockers (block "A and not B") | Idea | when a real conflict cannot be expressed with the tag hierarchy |
+| A world-wide index of published tags ("which actors are stunned?") | Idea | when gameplay must query state across arbitrary actors |
+| A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Idea | when a bug comes from an author forgetting to declare a conflict |
+| A spawn-independent ordering key for capabilities of equal group and order | Idea | when registration order becomes an observable gameplay problem |
+| Capability sets swapped by level volumes or data assets | Idea | when level design needs regions that swap reusable sets |
+| A warning when a Blueprint's saved `InstancedCapabilities` miss a capability its C++ parent now creates | Idea | the game this plugin comes from checks this in its own tests; the core has no such check |
+
+## Tooling
+
+| Direction | Status | Trigger or note |
+|---|---|---|
+| A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Idea | today a host draws the snapshot itself; the plugin stays free of Slate and editor code at runtime, so this would be a separate module |
+| A sample project or demo map | Idea | `Samples/CapabilitiesProbe` covers checks, not learning |
+| Win64 and Mac in the release record | Idea | Win64 was used for earlier multi-process runs, not built for 0.6.0; Mac has never been built |
+| CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today |
+
+## Networking (experimental)
+
+| Direction | Status | Trigger or note |
+|---|---|---|
+| A multi-process run of the 2026-12 network fixes | Known issue | the fixes pass the plugin's tests; none has run across processes yet |
+| `ValidateCrumb` for blocks and unblocks | Known issue | they carry no capability; the server checks key length, count and rate instead |
+| An actor that starts replicating after `BeginPlay` goes networked | Known issue | `bNetworked` is decided once |
+| Validate a client's payload type before deserializing it | Known issue | the server deserializes the named struct first |
+| The movement trail without the engine-private property-condition manager | Known issue | it may change between engine versions |
+| Iris replication | Idea | untested |
+| Client prediction, rollback, server-side simulation of capabilities | Idea | not designed; the model today trusts the control side and replays elsewhere |
+| Saving and loading capability state | Idea | when a project needs it |
+
+## Decided against, for now
+
+These were considered and left out on purpose; the reasons are in [contract.md](contract.md) and the README:
+
+- Blueprint lifecycle hooks (`BlueprintNativeEvent` on every predicate and tick): reflection cost on the hot path and
+  a weaker side-effect contract. Blueprint tunes native instances and binds input.
+- Capabilities that reference each other directly: tags keep each one removable and make conflicts visible.
+- A schedule per component: it cannot order movement on one actor before gameplay on another.
+- Latched requests: a request blocked in its frame expires instead of firing later.
+- Attributes, effects and costs: that is what the Gameplay Ability System is for.

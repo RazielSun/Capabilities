@@ -1,0 +1,44 @@
+# AGENTS.md — Capabilities
+
+Rules for a coding agent working inside the Capabilities plugin. A host project's own
+`AGENTS.md` / `CLAUDE.md` rules apply on top of these.
+
+- **No host includes.** The plugin never includes a host project's headers, gameplay tags or
+  types, nor Slate, ImGui or editor headers. Runtime depends only on `Core`, `CoreUObject`,
+  `Engine`, `GameplayTags` and `EnhancedInput`.
+- **Only the core lives here.** Concrete capabilities (movement, weapons, cover, …), their tags
+  and debug UI belong to the host. A new type enters the plugin only when it is game-agnostic.
+- **Native behaviour, no Blueprint hooks.** `UBaseCapability` stays `EditInlineNew` and
+  `DefaultToInstanced` but not `Blueprintable`; lifecycle hooks are C++ virtuals.
+- **Renaming or moving a reflected type needs a CoreRedirect** in the host's config, or authored
+  Blueprints silently lose their capability data.
+- Console names use the `capabilities.` prefix.
+- Networking: a `Crumb` capability decides only on the control side; remote sides must not read input or local
+  state in `OnActivated` - put what they need in `PreActivation` params. Blocks set in OnActivated are reproduced
+  by replay; blocks from outside go through `NetBlockCapabilities`.
+- An actor that raises crumbs in the frame it dies must die through `DestroyOwnerAfterCrumbs()` /
+  `TearOffOwnerAfterCrumbs()`: the engine refuses RPCs from an actor after `Destroy()`/`TearOff()`.
+- Test-only command-line hooks go through `CapabilityTestHooks.h` and stay behind `CAPABILITIES_TEST_HOOKS`
+  (compiled out of Shipping).
+- Verify network changes with `Tools/net_win64.ps1` (multi-process + compare tool), not
+  only single-process PIE. Run them from PowerShell: Git Bash rewrites `/Game/...` map arguments into file paths.
+  Every run ends with a quiesce + state dump; `net_compare.py` requires identical crumb state on all processes.
+  Use `-Port` when two runs overlap (default 7777).
+- Projects without demo code use `Samples/CapabilitiesProbe` (`-CapProbe`, `-Probe` in the net script); it is a
+  separate test plugin, never a dependency of `Capabilities`.
+- Request-driven capabilities (abilities, actions) set `bActivatesOnRequestOnly`: they sleep while idle. Code that
+  wakes a capability for any other reason goes through `UBaseCapability::Wake` (activation already does).
+- The batch wire format lives in `CapabilityWire.cpp`; change it together with `Capabilities.Core.NetWire` and
+  check `Capabilities.Perf.WireSize` before/after. Capabilities travel by crumb-table index: never change a
+  component's crumb capabilities on one machine only.
+- Performance changes are measured, not assumed: `Capabilities.Perf` (Scale, Blocks, Bench) before and after, and a
+  probe traffic run (`net_win64.ps1 -Probe -Extra "-CapProbeStress=30"`) for network changes.
+- Tests live in the `CapabilitiesTests` module (`Capabilities.Core`, `Capabilities.Net`, `Capabilities.Perf`); test-only tags go in
+  `Source/CapabilitiesTests/Tags/CapabilitiesTests.ini` (registered by the specs, never from `Config/Tags`: hosts must not see them).
+- Server-side checks of client crumbs live in `FCapabilityServerRelay` (plain data, `Capabilities.Core.ServerRelay`); trust
+  modes: Validated (default) and Trusted (`NetTrust`, `capabilities.Net.Trusted`). A wire format change bumps
+  `CapabilityWire::Version`.
+- `net_win64.ps1` and `probe_win64.ps1` need `CAP_HOSTS_ROOT` (the folder holding host projects) and optionally
+  `CAP_OUT_ROOT`. Tests run with `Tools/cap_test.sh` / `Tools/cap_test_win64.ps1` inside a project, or
+  `python3 Tools/check_plugin.py --engine <root>` on the plugin alone.
+- The behaviour contract is `docs/contract.md`; networking is `docs/networking.md` (experimental). Change them with the code.

@@ -1,0 +1,32 @@
+{
+	"FileVersion": 3,
+	"Version": 6,
+	"VersionName": "0.6.0",
+	"FriendlyName": "Capabilities",
+	"Description": "Small native behaviour units: one bounded C++ behaviour per capability, coordinated through actor-scoped gameplay tags and one ordered schedule per world, networked with a control-side crumb trail.",
+	"Category": "Gameplay",
+	"CreatedBy": "Aleksandr Kardakov",
+	"CreatedByURL": "https://github.com/RazielSun",
+	"DocsURL": "https://github.com/RazielSun/Capabilities#readme",
+	"SupportURL": "https://github.com/RazielSun/Capabilities/issues",
+	"CanContainContent": false,
+	"IsBetaVersion": true,
+	"Modules": [
+		{
+			"Name": "Capabilities",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "CapabilitiesTests",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		}
+	]
+}

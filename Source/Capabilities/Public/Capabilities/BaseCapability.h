@@ -1,0 +1,219 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Capabilities/CapabilityTypes.h"
+#include "GameplayTagContainer.h"
+#include "UObject/Object.h"
+
+#include "BaseCapability.generated.h"
+
+class AActor;
+class UCapabilityComponent;
+class UCapabilityInputComponent;
+class UCapabilitySystem;
+struct FCapabilityTagClaims;
+struct FInputActionValue;
+
+UCLASS(Abstract, BlueprintType, EditInlineNew, DefaultToInstanced)
+class CAPABILITIES_API UBaseCapability : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	bool IsActive() const { return bActive; }
+	bool IsPendingRemoval() const { return bPendingRemoval; }
+	bool CouldActivate() const;
+	float GetActiveDuration() const { return ActiveDuration; }
+	/** Time since deactivation (dilated by the owner's CustomTimeDilation); also advances while the capability sleeps. */
+	float GetDeactiveDuration() const;
+	/** Skipped by the schedule until something wakes it (see bActivatesOnRequestOnly). */
+	bool IsSleeping() const { return bSleeping; }
+	bool ActivatesOnRequestOnly() const { return bActivatesOnRequestOnly; }
+	ECapabilityTickGroup GetTickGroup() const { return TickGroup; }
+	int32 GetTickGroupOrder() const { return TickGroupOrder; }
+	uint64 GetRegisterOrder() const { return RegisterOrder; }
+	const FGameplayTagContainer& GetCapabilityTags() const { return CapabilityTags; }
+	FName GetDebugCategory() const { return DebugCategory; }
+	AActor* GetOwnerActor() const { return OwnerActor; }
+	UCapabilityComponent* GetCapabilityComponent() const { return CapabilityComp; }
+	void RequestActivation();
+	bool WasActivationRequestedThisFrame() const;
+
+	ECapabilityNetMode GetNetMode() const { return NetMode; }
+	/** Stable id shared by every machine (CRC of the class path). */
+	uint32 GetNetId() const { return NetId; }
+	/** True on the machine that decides for this actor (always true offline). */
+	bool HasControl() const;
+	bool DeactivatesWhenBlocked() const { return bDeactivateWhenBlocked; }
+	const FCapabilityActivationParams& GetActivationParams() const { return ActivationParams; }
+	const FCapabilityDeactivationParams& GetDeactivationParams() const { return DeactivationParams; }
+
+	/**
+	 * Server-side plausibility check for an activation or event coming from a remote control side. Reject = not
+	 * relayed; a rejected activation is undone on the control side (OnDeactivated with bRejected). Deactivations are
+	 * never validated: stopping cannot be refused.
+	 */
+	virtual bool ValidateCrumb(const FCapabilityCrumb& Crumb) const { return true; }
+	/** Payload structs holding object references are rejected by the server unless this is set. */
+	bool AllowsObjectReferencesInPayload() const { return bAllowObjectReferencesInPayload; }
+	/** Validated trust: the server accepts this capability's crumb events while it is inactive there. */
+	bool AllowsEventsWhileInactive() const { return bAllowEventsWhileInactive; }
+
+protected:
+	virtual void Initialize(AActor* InOwnerActor, UCapabilityComponent* InCapabilityComp);
+	virtual void Shutdown();
+	/** Called only where this capability may decide (see ECapabilityNetMode). */
+	virtual bool ShouldActivate() const;
+	virtual bool ShouldDeactivate() const;
+	/** Control side, right after ShouldActivate returned true: fill what remote sides need (direction, combo index). */
+	virtual void PreActivation(FCapabilityActivationParams& Params) const {}
+	virtual void PreDeactivation(FCapabilityDeactivationParams& Params) const {}
+	/**
+	 * True when a current blocker matches one of this capability's tags.
+	 * With bDeactivateWhenBlocked the deciding side deactivates on its own; otherwise blockers only gate activation.
+	 */
+	bool IsBlockedNow() const;
+	/** Runs on every side that sees the activation; read GetActivationParams() for the control side's payload. */
+	virtual void OnActivated();
+	virtual void TickActive(float DeltaTime);
+	virtual void OnDeactivated();
+	/** Same-frame semantic input hook. Binding remains owned by the Character. */
+	virtual void HandleInput(FGameplayTag InputTag, const FInputActionValue& Value);
+	UCapabilityInputComponent* GetCapabilityInput() const;
+
+	/**
+	 * Crumb capabilities, control side: run OnCrumbEvent here now and on every other side at the same point of the
+	 * trail (a call on a remote side is ignored). Other net modes run OnCrumbEvent only where the capability decides
+	 * (Local: here; ControlOnly: control side; AuthorityOnly: server). Offline it simply calls OnCrumbEvent.
+	 */
+	void CrumbEvent(FName EventName, const FInstancedStruct& Payload = FInstancedStruct());
+	virtual void OnCrumbEvent(FName EventName, const FInstancedStruct& Payload) {}
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	FGameplayTagContainer CapabilityTags;
+
+	/** Free-form grouping label shown and filtered by the capability debug surface. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	FName DebugCategory;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	ECapabilityTickGroup TickGroup = ECapabilityTickGroup::Gameplay;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	int32 TickGroupOrder = 0;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
+	ECapabilityNetMode NetMode = ECapabilityNetMode::Local;
+
+	/** Deciding side deactivates this capability while a blocker matches it (Hazelight/GAS-cancel semantics). */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	bool bDeactivateWhenBlocked = false;
+
+	/**
+	 * While inactive, the capability sleeps: the schedule skips it until RequestActivation() (or input routed to
+	 * HandleInput that calls it) wakes it, and ShouldActivate runs only in the frame the request targets (the core never
+	 * calls it in any other frame, whatever woke the capability). For abilities, actions and emotes that never start on
+	 * their own. An idle capability then costs nothing per frame.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	bool bActivatesOnRequestOnly = false;
+
+	/** While inactive, evaluate ShouldActivate only every this many seconds (0 = every frame). Requests still apply at once. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability", meta = (ClampMin = "0"))
+	float InactivePollInterval = 0.0f;
+
+	/**
+	 * Allow payload structs with object references from a client control side. They resolve to whatever object the
+	 * client names, so validate them in ValidateCrumb.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
+	bool bAllowObjectReferencesInPayload = false;
+
+	/**
+	 * Crumb capabilities under Validated trust: the server refuses crumb events of a capability that is not active there
+	 * (an event raised from OnDeactivated or HandleInput while idle). Set this when such events are part of the design.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
+	bool bAllowEventsWhileInactive = false;
+
+private:
+	enum class EDecision : uint8 { Decide, Replay, Skip };
+	EDecision GetDecision() const;
+	/** FrameSerial: the system's current frame (passed in so the hot path never resolves the weak system pointer). */
+	void UpdateCapability(float DeltaTime, uint64 FrameSerial);
+	void SetCapabilityActive(bool bNewActive);
+	void ActivateFromDecision();
+	void DeactivateFromDecision(bool bBlocked);
+	void ApplyReplayedActivation(const FCapabilityCrumb& Crumb);
+	void ApplyReplayedDeactivation(const FCapabilityCrumb& Crumb);
+	/** Control side: the server refused this activation; deactivate locally without a crumb. */
+	void ApplyRejectedActivation();
+	UCapabilitySystem* GetSystem() const;
+	/** Inactive and nothing to decide here this frame: leave the schedule until woken. */
+	void MaybeSleep(EDecision Decision);
+	void Sleep();
+	void Wake();
+	/** Blocker verdict against the owning component's claims, cached per claims generation. */
+	bool IsBlockedByClaims(const FCapabilityTagClaims& Claims) const;
+	/** CapabilityTags with all their parents (rebuilt when the tag count changes). */
+	const TArray<FGameplayTag, TInlineAllocator<8>>& GetExpandedTags() const;
+
+	// Hot: everything UpdateCapability reads for an idle capability sits together (one cache line after the UObject
+	// header and the config above), so a polled capability costs as few cache misses as possible.
+	UPROPERTY(Transient)
+	TObjectPtr<UCapabilityComponent> CapabilityComp;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> OwnerActor;
+
+	uint64 RequestedSerial = 0;
+	/** A request for a later frame made while RequestedSerial was still due (two pending frames at most). */
+	uint64 FollowingRequestSerial = 0;
+	/** Frame serial of the last wake: that frame's delta is already in DeactiveDuration. */
+	uint64 WakeSerial = 0;
+	float ActiveDuration = 0.0f;
+	float DeactiveDuration = 0.0f;
+	float PollCountdown = 0.0f;
+	bool bActive = false;
+	bool bPendingRemoval = false;
+	bool bSleeping = false;
+	bool bScheduled = false;
+	bool bQueuedForSchedule = false;
+
+	// Cold.
+	UPROPERTY(Transient)
+	FCapabilityActivationParams ActivationParams;
+
+	UPROPERTY(Transient)
+	FCapabilityDeactivationParams DeactivationParams;
+
+	TWeakObjectPtr<UCapabilitySystem> CachedSystem;
+	mutable TWeakObjectPtr<UCapabilityInputComponent> CachedInput;
+	mutable bool bInputLookedUp = false;
+
+	uint64 RegisterOrder = 0;
+	uint32 NetId = 0;
+	/** Control side: seq of the crumb that activated this capability (matched against server rejections). */
+	uint32 ActivationSeq = 0;
+	/** Place in the system's schedule: block and slot (stable until the block compacts). */
+	int32 ScheduleBlock = INDEX_NONE;
+	int32 ScheduleIndex = INDEX_NONE;
+	double SleepStartTime = 0.0;
+
+	// Blocker cache: CapabilityTags with all parents, and the verdict for one claims generation.
+	mutable TArray<FGameplayTag, TInlineAllocator<8>> ExpandedTags;
+	mutable int32 ExpandedTagsSource = -1;
+	mutable uint32 BlockCacheGeneration = 0;
+	mutable bool bBlockCache = false;
+
+	/** Index among the component's crumb capabilities (wire id); INDEX_NONE for other net modes. */
+	int32 CrumbIndex = INDEX_NONE;
+
+	/** Clears per-play state when its component begins play again after EndPlay (a streamed level shown again). */
+	void ResetForNewPlay();
+
+	friend class UCapabilityComponent;
+	friend class UCapabilitySystem;
+};

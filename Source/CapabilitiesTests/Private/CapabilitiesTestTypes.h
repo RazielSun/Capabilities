@@ -1,0 +1,296 @@
+// Copyright (c) 2026 Aleksandr Kardakov. Licensed under the MIT License. See LICENSE.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Capabilities/BaseCapability.h"
+#include "Capabilities/CapabilityComponent.h"
+#include "Capabilities/CapabilityInputComponent.h"
+#include "Capabilities/CapabilitySystem.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "InputActionValue.h"
+
+#include "CapabilitiesTestTypes.generated.h"
+
+/** Stand-in claim instigator the tests can invalidate (MarkAsGarbage) to trigger claim pruning. */
+UCLASS(HideDropdown)
+class UCapTestInstigator : public UObject
+{
+	GENERATED_BODY()
+};
+
+USTRUCT()
+struct FCapTestPayload
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 Value = 0;
+};
+
+/** Probe capability: scripted from the test, counts every lifecycle edge. */
+UCLASS(Abstract, HideDropdown)
+class UCapProbe : public UBaseCapability
+{
+	GENERATED_BODY()
+
+public:
+	bool bWant = false;
+	bool bUseRequest = false;
+	FGameplayTag BlockTagWhenActive;
+	TSubclassOf<UBaseCapability> RemoveOnTick;
+	TSubclassOf<UBaseCapability> RemoveOnInput;
+	int32 Activations = 0;
+	int32 Deactivations = 0;
+	int32 Ticks = 0;
+	int32 Inputs = 0;
+	TArray<FString>* OrderLog = nullptr;
+	int32 PayloadToSend = 0;
+	int32 ReceivedPayload = -1;
+	int32 EventsReceived = 0;
+	int32 LastEventValue = -1;
+	ECapabilityPhase* PhaseProbe = nullptr;
+	/** Deactivates in the frame it activated (no TickActive). */
+	bool bOneShot = false;
+	/** OnDeactivated leaves BlockTagWhenActive claimed (a capability whose hooks forget their cleanup). */
+	bool bLeakBlock = false;
+	/** Activates on this input's started edge and consumes it. */
+	FGameplayTag ConsumeInputTag;
+	/** OnActivated mutations: add a class, remove a capability (may be this one), destroy the owner. */
+	TSubclassOf<UBaseCapability> AddOnActivate;
+	UBaseCapability* RemoveOnActivate = nullptr;
+	bool bDestroyOwnerOnActivate = false;
+	/** TickActive requests this capability (a request made from inside a frame). */
+	UBaseCapability* RequestOnTick = nullptr;
+	/** TickActive ticks the system again (re-entrant tick, must be refused). */
+	bool bTickSystemOnTick = false;
+
+	mutable int32 ShouldActivateCalls = 0;
+	/** bUseRequest: seconds the capability stays active (default: until removed). */
+	float RequestHold = 1.0e9f;
+	void SetDeactivateWhenBlocked(bool bValue) { bDeactivateWhenBlocked = bValue; }
+	void SetRequestOnly(bool bValue) { bActivatesOnRequestOnly = bValue; }
+	void SetPollInterval(float Seconds) { InactivePollInterval = Seconds; }
+	void SetNetMode(ECapabilityNetMode Mode) { NetMode = Mode; }
+	void SetAllowEventsWhileInactive(bool bValue) { bAllowEventsWhileInactive = bValue; }
+	void SetDebugCategory(FName Category) { DebugCategory = Category; }
+	void FireEvent(int32 Value) { CrumbEvent(TEXT("Probe"), FInstancedStruct::Make(FCapTestPayload{Value})); }
+	bool LastDeactivationBlocked() const { return GetDeactivationParams().bBlocked; }
+
+	void Configure(ECapabilityTickGroup Group, int32 Order, const TArray<FGameplayTag>& Tags)
+	{
+		TickGroup = Group;
+		TickGroupOrder = Order;
+		for (const FGameplayTag& Tag : Tags)
+		{
+			CapabilityTags.AddTag(Tag);
+		}
+	}
+	bool ProbeBlockedNow() const { return IsBlockedNow(); }
+
+protected:
+	virtual bool ShouldActivate() const override
+	{
+		++ShouldActivateCalls;
+		if (ConsumeInputTag.IsValid())
+		{
+			return GetCapabilityInput() && GetCapabilityInput()->WasActionStarted(ConsumeInputTag);
+		}
+		return bUseRequest ? WasActivationRequestedThisFrame() : bWant;
+	}
+	virtual bool ShouldDeactivate() const override
+	{
+		return bOneShot || (bUseRequest ? GetActiveDuration() >= RequestHold : !bWant);
+	}
+	virtual void PreActivation(FCapabilityActivationParams& Params) const override
+	{
+		if (PayloadToSend != 0)
+		{
+			Params.Payload = FInstancedStruct::Make(FCapTestPayload{PayloadToSend});
+		}
+	}
+	virtual void OnCrumbEvent(FName EventName, const FInstancedStruct& Payload) override
+	{
+		++EventsReceived;
+		if (const FCapTestPayload* Data = Payload.GetPtr<FCapTestPayload>())
+		{
+			LastEventValue = Data->Value;
+		}
+	}
+	virtual void OnActivated() override
+	{
+		++Activations;
+		if (const FCapTestPayload* Data = GetActivationParams().Payload.GetPtr<FCapTestPayload>())
+		{
+			ReceivedPayload = Data->Value;
+		}
+		if (BlockTagWhenActive.IsValid())
+		{
+			GetCapabilityComponent()->BlockCapabilities(BlockTagWhenActive, this);
+		}
+		if (ConsumeInputTag.IsValid())
+		{
+			GetCapabilityInput()->ConsumeAction(ConsumeInputTag, this);
+		}
+		RunActivationMutations();
+	}
+	void RunActivationMutations()
+	{
+		UCapabilityComponent* Comp = GetCapabilityComponent();
+		if (AddOnActivate)
+		{
+			Comp->AddCapability(AddOnActivate);
+		}
+		if (RemoveOnActivate)
+		{
+			Comp->RemoveCapability(RemoveOnActivate);
+		}
+		if (bDestroyOwnerOnActivate && GetOwnerActor())
+		{
+			GetOwnerActor()->Destroy();
+		}
+	}
+	virtual void OnDeactivated() override
+	{
+		++Deactivations;
+		if (BlockTagWhenActive.IsValid() && !bLeakBlock && GetCapabilityComponent())
+		{
+			GetCapabilityComponent()->UnblockCapabilities(BlockTagWhenActive, this);
+		}
+	}
+	virtual void TickActive(float DeltaTime) override
+	{
+		++Ticks;
+		if (RequestOnTick)
+		{
+			RequestOnTick->RequestActivation();
+		}
+		if (bTickSystemOnTick)
+		{
+			GetWorld()->GetSubsystem<UCapabilitySystem>()->TickCapabilities(DeltaTime);
+		}
+		if (OrderLog)
+		{
+			OrderLog->Add(GetClass()->GetName());
+		}
+		if (RemoveOnTick)
+		{
+			UCapabilityComponent* Comp = GetCapabilityComponent();
+			TSubclassOf<UBaseCapability> Victim = RemoveOnTick;
+			RemoveOnTick = nullptr;
+			Comp->RemoveCapability(Comp->FindCapability(Victim));
+		}
+	}
+	virtual void HandleInput(FGameplayTag InputTag, const FInputActionValue& Value) override
+	{
+		++Inputs;
+		if (RemoveOnInput)
+		{
+			UCapabilityComponent* Comp = GetCapabilityComponent();
+			TSubclassOf<UBaseCapability> Victim = RemoveOnInput;
+			RemoveOnInput = nullptr;
+			Comp->RemoveCapability(Comp->FindCapability(Victim));
+		}
+	}
+};
+
+UCLASS(HideDropdown) class UCapProbeA : public UCapProbe { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapProbeB : public UCapProbe { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapProbeC : public UCapProbe { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapProbeD : public UCapProbe { GENERATED_BODY() };
+
+/** Crumb capabilities from their constructor: for DefaultCapabilities (created in BeginPlay) and runtime grants. */
+UCLASS(HideDropdown) class UCapProbeCrumbA : public UCapProbe { GENERATED_BODY() public: UCapProbeCrumbA() { NetMode = ECapabilityNetMode::Crumb; } };
+UCLASS(HideDropdown) class UCapProbeCrumbB : public UCapProbe { GENERATED_BODY() public: UCapProbeCrumbB() { NetMode = ECapabilityNetMode::Crumb; } };
+UCLASS(HideDropdown) class UCapProbeCrumbC : public UCapProbe { GENERATED_BODY() public: UCapProbeCrumbC() { NetMode = ECapabilityNetMode::Crumb; } };
+
+/**
+ * Benchmark capability: cheap predicate, cheap active tick, two tags.
+ * bUseRequest: activates only on RequestActivation() and stops after RequestHold seconds (abilities, emotes, actions).
+ */
+UCLASS(Abstract, HideDropdown)
+class UCapBench : public UBaseCapability
+{
+	GENERATED_BODY()
+
+public:
+	bool bWant = false;
+	bool bUseRequest = false;
+	float RequestHold = 0.2f;
+	float Accum = 0.0f;
+	void Configure(ECapabilityTickGroup Group, int32 Order, FGameplayTag A, FGameplayTag B)
+	{
+		TickGroup = Group;
+		TickGroupOrder = Order;
+		CapabilityTags.AddTag(A);
+		CapabilityTags.AddTag(B);
+	}
+	static constexpr bool bHasRequestOnly = true;
+	void SetRequestOnly(bool bValue) { bActivatesOnRequestOnly = bValue; }
+
+protected:
+	virtual bool ShouldActivate() const override { return bUseRequest ? WasActivationRequestedThisFrame() : bWant; }
+	virtual bool ShouldDeactivate() const override { return bUseRequest ? GetActiveDuration() >= RequestHold : !bWant; }
+	virtual void TickActive(float DeltaTime) override { Accum += DeltaTime * 1.0001f; }
+};
+
+UCLASS(HideDropdown) class UCapBench0 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench1 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench2 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench3 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench4 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench5 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench6 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench7 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench8 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench9 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench10 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench11 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench12 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench13 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench14 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench15 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench16 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench17 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench18 : public UCapBench { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapBench19 : public UCapBench { GENERATED_BODY() };
+
+UCLASS(NotPlaceable, HideDropdown)
+class ACapTestActor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ACapTestActor()
+	{
+		PrimaryActorTick.bCanEverTick = false;
+		Caps = CreateDefaultSubobject<UCapabilityComponent>(TEXT("Caps"));
+		Input = CreateDefaultSubobject<UCapabilityInputComponent>(TEXT("Input"));
+	}
+
+	UPROPERTY()
+	TObjectPtr<UCapabilityComponent> Caps;
+
+	UPROPERTY()
+	TObjectPtr<UCapabilityInputComponent> Input;
+};
+
+/** Constructor-authored composition: one default class (UCapProbeA) and one configured instance (UCapProbeB). */
+UCLASS(NotPlaceable, HideDropdown)
+class ACapTestAuthoredActor : public ACapTestActor
+{
+	GENERATED_BODY()
+
+public:
+	static constexpr float ConfiguredHold = 37.0f;
+
+	ACapTestAuthoredActor(const FObjectInitializer& ObjectInitializer)
+		: Super()
+	{
+		Caps->AddDefaultCapability<UCapProbeA>();
+		UCapProbeB* Configured = Caps->CreateDefaultCapability<UCapProbeB>(ObjectInitializer, TEXT("ConfiguredCapability"));
+		Configured->RequestHold = ConfiguredHold;
+	}
+};
+

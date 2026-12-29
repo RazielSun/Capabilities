@@ -1,0 +1,166 @@
+# Capabilities contract
+
+The behaviour every host can rely on. Networking has its own page: [networking.md](networking.md).
+
+## Runtime model
+
+| Type | Responsibility |
+|---|---|
+| `UBaseCapability` | One behaviour's predicate, activation, active tick and cleanup |
+| `UCapabilityComponent` | The capability instances and tag claims of one actor |
+| `UCapabilityInputComponent` | The actor's semantic action/axis snapshot, shared by its capabilities |
+| `UCapabilitySystem` | One ordered schedule and frame serial per Game/PIE world (a world subsystem) |
+
+An actor gets capabilities by owning one `UCapabilityComponent`. Only one capability component is accepted per
+actor, and only one instance of each exact capability class per component, so `AddCapability()` is idempotent and
+returns the existing instance.
+
+Capabilities come from three places:
+
+- classes in `DefaultCapabilities`, created in `BeginPlay`;
+- inline objects in `InstancedCapabilities`, the Blueprint tuning seam: the behaviour stays native, its
+  `EditDefaultsOnly` properties stay editable;
+- `AddCapability()` at runtime.
+
+`UBaseCapability` is `BlueprintType`, `EditInlineNew` and `DefaultToInstanced`, but not `Blueprintable`: lifecycle
+hooks are C++ virtual functions.
+
+Native constructors use one of two typed helpers:
+
+```cpp
+CapabilityComponent->AddDefaultCapability<UMyCapability>();
+
+UMyCapability* Capability = CapabilityComponent->CreateDefaultCapability<UMyCapability>(
+    ObjectInitializer, TEXT("MyCapability"));
+Capability->TunableValue = 2.0f;
+```
+
+`AddDefaultCapability<T>()` records an exact class for creation in `BeginPlay` and is idempotent.
+`CreateDefaultCapability<T>()` creates a named default subobject with the component as its Outer, adds it to
+`InstancedCapabilities` and returns the typed instance for tuning. A configured instance replaces a class-only
+declaration of the same exact type. The helper works only in a constructor, with the owner's `FObjectInitializer`.
+
+`FindCapability<T>()` returns the exact class first, then the first subclass of `T`. The non-template
+`FindCapability(TSubclassOf)` matches the exact class only.
+
+## Lifecycle
+
+Every capability frame applies this sequence to each scheduled capability:
+
+1. An inactive, unblocked capability whose `ShouldActivate()` returns true is activated (`OnActivated()`).
+2. `ShouldDeactivate()` is evaluated at once, also in the activation frame.
+3. A capability still active receives `TickActive(DeltaTime)`; otherwise its inactive duration advances.
+
+`ShouldActivate()` and `ShouldDeactivate()` only observe state; nothing but the schedule calls them.
+`CouldActivate()` says only that no blocker vetoes an activation.
+
+Activation and deactivation are symmetric: restore changed state and release every claim in `OnDeactivated()`.
+Removal, component shutdown and owner destruction clear leaked claims and warn, but that is a safety net, not the
+authoring contract.
+
+A one-shot does its work in `OnActivated()` and returns true from `ShouldDeactivate()`: it deactivates in the same
+frame and never receives `TickActive()`.
+
+`RequestActivation()` is a one-frame pulse aimed at the next capability frame. It is ignored while the capability is
+active or pending removal, and it expires if a blocker prevents the activation: a blocked request never fires late.
+`UCapabilityComponent::RequestCapability(Class)` finds an existing exact class and forwards the pulse; it returns
+`false` for a missing class and never adds one.
+
+**Sleeping.** An inactive capability with nothing to decide leaves the schedule; the system skips it without touching
+the object.
+
+- `bActivatesOnRequestOnly` (abilities, actions, emotes): while inactive the capability sleeps until
+  `RequestActivation()` wakes it, and `ShouldActivate` runs only in the frame the request targets.
+- `InactivePollInterval`: an inactive capability evaluates `ShouldActivate` only every N seconds; requests still apply
+  at once.
+- `GetDeactiveDuration()` keeps counting while a capability sleeps. `IsSleeping()` and the debug dump show the state.
+
+## Scheduling
+
+`UCapabilitySystem` orders every registered capability in the world by:
+
+1. `ECapabilityTickGroup`;
+2. `TickGroupOrder`;
+3. `RegisterOrder`, assigned when the capability registers.
+
+The order is global across actors, not per component. The schedule runs in three engine tick functions:
+
+| Tick groups | Phase | Engine group | Ordering |
+|---|---|---|---|
+| Input, BeforeMovement, Movement, ActionMovement | PrePhysics | `TG_PrePhysics` | after local PlayerControllers, before the owner's movement component |
+| LastMovement, Gameplay | PostPhysics | `TG_PostPhysics` | after movement and physics |
+| AfterGameplay | LateUpdate | `TG_PostUpdateWork` | after cameras; crumbs are flushed here |
+
+The owner's movement component (`UPawnMovementComponent`) is a tick prerequisite of the PrePhysics phase.
+
+Mutation during a capability callback is safe. Adds initialize at once and join the schedule on the next frame;
+removals are marked at once, skipped if their turn has not come, and flushed after the pass. Re-entrant ticking is
+refused. Tests call `UCapabilitySystem::TickCapabilities(float)` with fixed deltas instead of ticking a world.
+
+`capabilities.LegacyTickableSchedule 1` restores the 0.1 single-tickable schedule.
+
+## Tags and coordination
+
+Capabilities never reach into another capability. The component owns two claim maps keyed by `(tag, instigator)`:
+
+- **blockers** (`BlockCapabilities` / `UnblockCapabilities`) veto every activation, and `RouteInput` withholds routed
+  input from blocked capabilities, active ones included;
+- **active tags** (`AddActiveTag` / `RemoveActiveTag`) publish observable state.
+
+Both have set semantics, so repeated adds are harmless and one instigator cannot release another's claim.
+Instigators are weak references with cached names; stale claims are pruned at capability-frame boundaries.
+
+Hierarchy is directional:
+
+- blocking `Capability.Movement` blocks a capability tagged `Capability.Movement.Dash`; blocking the child does not
+  block the parent;
+- publishing `State.Movement.Dashing` satisfies a query for `State.Movement`; a parent publication does not pretend
+  the more specific child is active.
+
+Blockers only gate activation. An active capability ends on a blocker when it sets `bDeactivateWhenBlocked`, or
+when its `ShouldDeactivate()` polls the protected `IsBlockedNow()`.
+
+## Input
+
+The actor owns input: binding lifetime and the input snapshot follow possession and input-component replacement,
+which are actor concerns. Capabilities never bind themselves or receive an `UEnhancedInputComponent`, and input never
+changes composition: a request for a missing class warns and does nothing.
+
+- `FCapabilityInputBinding` (`Action`, `TriggerEvent`, `CapabilityClass`): the event calls `RequestCapability`.
+  No Blueprint adds, casts or calls a capability-specific function.
+- `FCapabilityInputStateBinding` (`Action`, `InputTag`): the action feeds `UCapabilityInputComponent` under a semantic
+  gameplay tag. Capabilities poll `WasActionStarted`, `WasActionStopped`, `IsActioning`, `GetAxis1D/2D/3D` and
+  `ConsumeAction`. Started/stopped edges use the capability-frame serial of activation requests; held state and values
+  persist until replaced or reset. `ConsumeAction` hides one frame's Started edge from later capabilities, so several
+  contextual mechanics can compete for one action.
+- Same-frame values: after updating the snapshot, the input callback calls `UCapabilityComponent::RouteInput`, which
+  forwards the value to `HandleInput` of every composed capability whose tags are not blocked. The PrePhysics phase may
+  already have run when an input event arrives; the route keeps the value from waiting a frame.
+
+The binder is `UCapabilityInputComponent::BindInput(EnhancedInput, Pulses, States)`, called from the actor's
+`SetupPlayerInputComponent`; it resets the snapshot and skips incomplete rows with a warning. `BindInputState` binds
+one row in code. `SetInputFilter` installs a host gate (a cutscene, a menu): it sees state edges by tag and pulses by
+class and may drop them; stopped edges always pass, so nothing stays held.
+
+```cpp
+void AMyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	CapabilityInput->BindInput(Cast<UEnhancedInputComponent>(PlayerInputComponent), PulseBindings, StateBindings);
+}
+```
+
+## Debugging
+
+One read-only snapshot (`CapabilityDebug::Collect()`) feeds every output, so an inspector and the log cannot read the
+schedule differently. The plugin draws nothing; a host renders the snapshot however it likes.
+
+```text
+capabilities.Debug 1          # flag a host renderer reads through CapabilityDebug::IsEnabled()
+capabilities.Filter Dash      # owner, category or class; no argument clears
+capabilities.Dump             # log the world's schedule to LogCapabilities
+```
+
+Rows hold owner, component, category, class, phase, explicit and registration order, state and duration,
+`Unblocked` (no blocker vetoes activation), capability tags, matching blockers and active publications.
+`capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick.

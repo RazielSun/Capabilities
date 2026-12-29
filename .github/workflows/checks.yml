@@ -1,0 +1,25 @@
+# The checks that need no engine. Tools/check_plugin.py builds the plugin and runs its Unreal tests; it needs an engine,
+# so its last result is recorded in the README ("What was run") instead of running here.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 Tools/check_headers.py
+      - run: python3 -m py_compile Tools/check_plugin.py Tools/check_headers.py Tools/net_compare.py Tools/lib/cap_test_report.py
+      - run: bash -n Tools/cap_test.sh Tools/lib/cap_env.sh
+      - name: no machine paths or private names
+        run: |
+          if git ls-files -z | xargs -0 grep -IlEi '/home/[a-z0-9_]+/|[A-Z]:\\+(Users|Developer|WORK)\\'; then
+            echo "machine paths found"; exit 1
+          fi
