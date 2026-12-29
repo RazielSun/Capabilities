@@ -29,6 +29,13 @@ struct FCapabilityDebugRow
 	bool bCouldActivateApplicable = false;
 	FString CapabilityTags;
 	FString Blockers;
+	/**
+	 * The requirements layer: "-" without requirements, "met", or what fails: "missing:<required tags not published>",
+	 * "present:<excluded tags published>", "query:fails". Shown for active rows too (bDeactivateWhenRequirementsLost).
+	 */
+	FString Requirements;
+	/** MeetsActivationRequirements(), the verdict Requirements explains (true without requirements). */
+	bool bRequirementsMet = true;
 	FString ActivePublications;
 	FString NetMode;
 	/** "ctl" on the deciding machine, "rem" on replaying ones, "-" offline. */

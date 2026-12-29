@@ -130,6 +130,7 @@ bool FCapabilityTagClaims::FindMatchingBlocks(TConstArrayView<FGameplayTag> Expa
 
 void FCapabilityTagClaims::OnActiveKey(FGameplayTag Tag, int32 Delta)
 {
+	++ActiveTagGeneration; // a publish edge: cached requirement verdicts are stale
 	VisitTagAndParents(Tag, [this, Delta](FGameplayTag Current) {
 		int32& Count = ActiveWithParents.FindOrAdd(Current);
 		Count += Delta;
@@ -173,6 +174,44 @@ bool FCapabilityTagClaims::RemoveActive(FGameplayTag Tag, UObject* Instigator)
 bool FCapabilityTagClaims::HasActiveTag(FGameplayTag QueryTag) const
 {
 	return QueryTag.IsValid() && ActiveWithParents.Contains(QueryTag);
+}
+
+bool FCapabilityTagClaims::HasAllActiveTags(const FGameplayTagContainer& Tags) const
+{
+	for (const FGameplayTag& Tag : Tags)
+	{
+		if (!HasActiveTag(Tag))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FCapabilityTagClaims::HasAnyActiveTag(const FGameplayTagContainer& Tags) const
+{
+	if (ActiveWithParents.IsEmpty())
+	{
+		return false;
+	}
+	for (const FGameplayTag& Tag : Tags)
+	{
+		if (HasActiveTag(Tag))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+FGameplayTagContainer FCapabilityTagClaims::MakeActiveTagContainer() const
+{
+	FGameplayTagContainer Container;
+	for (const TPair<FGameplayTag, FCapabilityTagEntry>& Pair : Active)
+	{
+		Container.AddTag(Pair.Key); // AddTag records the parents too
+	}
+	return Container;
 }
 
 int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void(FGameplayTag Tag)> OnActiveCleared)
@@ -285,6 +324,10 @@ void FCapabilityTagClaims::Reset()
 	if (!Blocked.IsEmpty())
 	{
 		++BlockGeneration;
+	}
+	if (!Active.IsEmpty())
+	{
+		++ActiveTagGeneration;
 	}
 	Blocked.Reset();
 	Active.Reset();

@@ -14,7 +14,7 @@ Decided by the author on 2026-12-29, in this order:
 |---|---|---|---|
 | 0 | - | The self-block rule in [contract.md](contract.md); this plan | Done in 0.6.1 |
 | 1 | 0.6.1 | One blocker matcher, own claims never block their owner (**breaking**, no opt-out); a read-only Blueprint API (`HasActiveTag`, `IsBlocked`, `IsCapabilityActive`, `OnActiveTagChangedBP`); the public test fixture `FCapabilityTestWorld`; the runtime Blueprint drift warning | Done in 0.6.1 |
-| 2 | 0.6.2 | A requirements layer: `ActivationRequiredTags` / `ActivationBlockedTags` (and an optional `FGameplayTagQuery`) checked against active tags before `ShouldActivate`, `bDeactivateWhenRequirementsLost`, a debug Requirements column; docs on push (blockers) against pull (requirements) | Planned |
+| 2 | 0.6.2 | A requirements layer: `ActivationRequiredTags` / `ActivationBlockedTags` (and an optional `FGameplayTagQuery`) checked against active tags before `ShouldActivate`, `bDeactivateWhenRequirementsLost`, a debug Requirements column; docs on push (blockers) against pull (requirements) | Done in 0.6.2 |
 | 3 | - | A ready-made debug view: `showdebug capabilities` in the runtime module, optionally a Gameplay Debugger category module; a Win64 record | Planned |
 | 4 | - | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Planned |
 
@@ -31,10 +31,11 @@ what moves a row up.
 | Direction | Status | Trigger or note |
 |---|---|---|
 | Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | same review; measure with `Capabilities.Perf` before and after |
+| The 0.6.2 benchmark regression: `Capabilities.Perf` rows 5 to 40 % slower than 0.6.1 without any requirement declared | Known issue | [0.6.2 proof](proofs/2026-12-29-linux-0.6.2/README.md) lists what was tried; the object grew by about 140 bytes, not yet measured as the cause |
 | Request latency independent of tick order | Known issue | how soon a request takes effect depends on where in the engine frame it is made |
-| `FGameplayTagQuery` blockers (block "A and not B") | Idea | when a real conflict cannot be expressed with the tag hierarchy |
+| `FGameplayTagQuery` blockers (block "A and not B") | Done in 0.6.2, as a requirement | absorbed by the requirements layer: a capability's `ActivationQuery` matches the published tags; blockers stay plain tags |
 | A world-wide index of published tags ("which actors are stunned?") | Idea | when gameplay must query state across arbitrary actors |
-| A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Planned | phase 2, 0.6.2 |
+| A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Done in 0.6.2 | [contract.md](contract.md#requirements) |
 | A spawn-independent ordering key for capabilities of equal group and order | Idea | when registration order becomes an observable gameplay problem |
 | Capability sets swapped by level volumes or data assets | Idea | when level design needs regions that swap reusable sets |
 | An editor validator for Blueprints whose saved `InstancedCapabilities` miss a capability their C++ parent now creates | Idea | 0.6.1 warns at `BeginPlay` and has `CapabilityComposition::FindDroppedNative`; a save-time validator is deferred |

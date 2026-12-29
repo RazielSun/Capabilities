@@ -15,7 +15,8 @@
  *   of blockers. A capability's own claims never block it (FindMatchingBlocks is the one matcher every verdict uses).
  *   Generation() changes whenever a blocker claim is added or released, so callers can cache a verdict.
  * - Active tags are published exact; HasActiveTag("Move") is true while "Move.Dash" is published (parents are
- *   counted when a tag is published).
+ *   counted when a tag is published). ActiveGeneration() changes on every publish edge (a tag starts or stops being
+ *   published), so a requirements verdict over the active tags can be cached the same way.
  */
 struct CAPABILITIES_API FCapabilityTagClaims
 {
@@ -25,6 +26,8 @@ struct CAPABILITIES_API FCapabilityTagClaims
 	bool IsEmpty() const { return Blocked.IsEmpty() && Active.IsEmpty(); }
 	bool HasBlocks() const { return !Blocked.IsEmpty(); }
 	uint32 Generation() const { return BlockGeneration; }
+	/** Changes whenever a tag starts or stops being published (not when a second instigator claims a published tag). */
+	uint32 ActiveGeneration() const { return ActiveTagGeneration; }
 
 	void AddBlock(FGameplayTag Tag, UObject* Instigator);
 	void RemoveBlock(FGameplayTag Tag, UObject* Instigator);
@@ -47,6 +50,16 @@ struct CAPABILITIES_API FCapabilityTagClaims
 	bool RemoveActive(FGameplayTag Tag, UObject* Instigator);
 	/** True while the tag or one of its children is published. */
 	bool HasActiveTag(FGameplayTag QueryTag) const;
+	/** True while every tag of Tags is published, or a child of it (an empty set is always met). */
+	bool HasAllActiveTags(const FGameplayTagContainer& Tags) const;
+	/** True while any tag of Tags is published, or a child of it. */
+	bool HasAnyActiveTag(const FGameplayTagContainer& Tags) const;
+	/**
+	 * The published tags as a container (with parents, as FGameplayTagQuery expects). Built on each call: only a tag
+	 * query needs it, once per ActiveGeneration for a cached verdict. Not kept here, so the claims (and the component
+	 * holding them) stay the size the schedule's hot path was laid out for.
+	 */
+	FGameplayTagContainer MakeActiveTagContainer() const;
 
 	/** Drops claims whose instigator is gone; reports active tags that went away. Returns the number dropped. */
 	int32 PruneStale(const TCHAR* OwnerName, TFunctionRef<void(FGameplayTag Tag)> OnActiveCleared);
@@ -70,4 +83,5 @@ private:
 	/** Published tags and all their parents, counted per published tag (HasActiveTag in one lookup). */
 	TMap<FGameplayTag, int32> ActiveWithParents;
 	uint32 BlockGeneration = 1;
+	uint32 ActiveTagGeneration = 1;
 };

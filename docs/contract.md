@@ -47,12 +47,16 @@ declaration of the same exact type. The helper works only in a constructor, with
 
 Every capability frame applies this sequence to each scheduled capability:
 
-1. An inactive, unblocked capability whose `ShouldActivate()` returns true is activated (`OnActivated()`).
-2. `ShouldDeactivate()` is evaluated at once, also in the activation frame.
+1. An inactive, unblocked capability whose [requirements](#requirements) are met and whose `ShouldActivate()`
+   returns true is activated (`OnActivated()`). Blockers and requirements are checked first; `ShouldActivate()` is
+   not called while either fails.
+2. An active capability ends on a blocker (`bDeactivateWhenBlocked`), then on lost requirements
+   (`bDeactivateWhenRequirementsLost`), then on `ShouldDeactivate()`; all are evaluated at once, also in the
+   activation frame.
 3. A capability still active receives `TickActive(DeltaTime)`; otherwise its inactive duration advances.
 
 `ShouldActivate()` and `ShouldDeactivate()` only observe state; nothing but the schedule calls them.
-`CouldActivate()` says only that no blocker vetoes an activation.
+`CouldActivate()` says only that no blocker vetoes an activation and the requirements are met.
 
 Activation and deactivation are symmetric: restore changed state and release every claim in `OnDeactivated()`.
 Removal, component shutdown and owner destruction clear leaked claims and warn, but that is a safety net, not the
@@ -129,6 +133,38 @@ tag, not a capability, and counts every claim.
 Blockers only gate activation. An active capability ends on a blocker when it sets `bDeactivateWhenBlocked`, or
 when its `ShouldDeactivate()` polls `IsBlockedNow()`.
 
+## Requirements
+
+Blockers are **push**: someone else vetoes a capability by its tags. Requirements are **pull**: a capability declares
+which published tags (active tags, see above) of its own component it needs or excludes, and the core checks them.
+
+| Property on `UBaseCapability` | Met when |
+|---|---|
+| `ActivationRequiredTags` | every tag is published, or a child of it (`State.Health` is met by `State.Health.Dead`) |
+| `ActivationBlockedTags` | no tag is published, nor a child of one |
+| `ActivationQuery` (`FGameplayTagQuery`, optional) | it matches the published tags with their parents ("A and not B") |
+| `bDeactivateWhenRequirementsLost` (default **off**) | - |
+
+- They are checked after the blockers and before `ShouldActivate()`, exactly where `ShouldActivate()` would run: a
+  `bActivatesOnRequestOnly` capability in its request's frame (a request whose requirements fail expires, like a
+  blocked one, and a later publication does not wake it), an `InactivePollInterval` capability on its poll frames.
+- With `bDeactivateWhenRequirementsLost` the deciding side ends an active capability in the first capability frame its
+  requirements fail, before `ShouldDeactivate()`; `GetDeactivationParams().bRequirementsLost` says so. A tag published
+  by a capability earlier in the schedule ends a later one in the same frame. Off by default: then requirements only
+  gate activation, as blockers do without `bDeactivateWhenBlocked`, and an existing capability keeps its behaviour.
+- `MeetsActivationRequirements()` (public) is the verdict, and `CouldActivate()` includes it. It is cached per
+  `FCapabilityTagClaims::ActiveGeneration()`, which changes on every publish edge (a tag starts or stops being
+  published; a second claim of a published tag is no edge). Requirements are read in `Initialize`; code that changes
+  them at runtime calls `OnActivationRequirementsChanged()`.
+- Requirements gate activation only: they do not withhold routed input (`HandleInput`) and do not count as blockers
+  (`IsBlockedByOthers()`, the debug `Unblocked` column).
+
+**Push or pull.** Use a blocker when the *cause* knows what it stops: a stun, a cutscene, a slide that holds the other
+movement capabilities down; it lists capability tags and needs no change in the capabilities it stops. Use a
+requirement when the *capability* knows what it needs: fire needs an armed state and no death, a death camera needs
+death; it names state tags and needs no change in whoever publishes them. A state many capabilities refuse (dead,
+downed) can be either; a requirement keeps the rule beside the behaviour it guards, a blocker keeps it in one list.
+
 ## Blueprint (read-only)
 
 Blueprint observes, it never drives a capability: `UCapabilityComponent::HasActiveTag`, `IsBlocked` and
@@ -184,5 +220,6 @@ capabilities.Dump             # log the world's schedule to LogCapabilities
 
 Rows hold owner, component, category, class, phase, explicit and registration order, state and duration,
 `Unblocked` (no blocker vetoes activation), capability tags, the matching blockers of others (the same verdict as
-`Unblocked`; a capability's own claims are not listed) and active publications.
+`Unblocked`; a capability's own claims are not listed), `Requirements` (`-` without any, `met`, or what fails:
+`missing:<tags>`, `present:<tags>`, `query:fails`; `bRequirementsMet` holds the verdict) and active publications.
 `capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick.

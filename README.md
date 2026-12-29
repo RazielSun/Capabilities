@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.1_beta-orange.svg" alt="Version 0.6.1 beta">
+  <img src="https://img.shields.io/badge/version-0.6.2_beta-orange.svg" alt="Version 0.6.2 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.1, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.2, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -31,7 +31,9 @@ Capabilities splits that class by behaviour and makes the rules between behaviou
   `ShouldDeactivate`, `OnDeactivated`. What `OnActivated` changes, `OnDeactivated` undoes; a removed or destroyed
   capability cleans up its tag claims.
 - **Conflicts are tags, not references.** A stun blocks `Capability.Movement`; dash, sprint and slide are tagged under
-  it and simply do not start. No capability includes another, so any one can be removed without editing the rest.
+  it and simply do not start. The other way round, a capability declares the published state it needs or refuses
+  (`ActivationRequiredTags`, `ActivationBlockedTags`, a tag query) and the core checks it before `ShouldActivate`. No
+  capability includes another, so any one can be removed without editing the rest.
 - **One order for the whole world.** Every capability of every actor runs in one schedule, by tick group, then group
   order, then registration, inside three engine tick phases (before movement, after physics, after cameras). Input
   is read before movement on the same frame; gameplay after it.
@@ -274,10 +276,11 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.2, 2026-12-29 | the same checks: 104 of 104 plugin tests on each engine (106 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` is slower than 0.6.1 on most rows, a known issue ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0 and 0.6.1, Mac | | not built |
+| Win64 for 0.6.0 to 0.6.2, Mac | | not built |
 
 ## Test
 

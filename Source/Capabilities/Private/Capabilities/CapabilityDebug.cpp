@@ -59,6 +59,43 @@ namespace FCapabilityDebug
 		return FString::Join(Matches, TEXT(","));
 	}
 
+	/** What the requirements verdict rests on, read from the same claims as MeetsActivationRequirements(). */
+	FString FormatRequirements(const UCapabilityComponent* Component, const UBaseCapability& Capability)
+	{
+		if (!Capability.HasActivationRequirements())
+		{
+			return TEXT("-");
+		}
+		if (!Component)
+		{
+			return TEXT("no component");
+		}
+		const FCapabilityTagClaims& Claims = Component->GetClaims();
+		TArray<FString> Missing;
+		for (const FGameplayTag& Tag : Capability.GetActivationRequiredTags())
+		{
+			if (!Claims.HasActiveTag(Tag))
+			{
+				Missing.Add(Tag.ToString());
+			}
+		}
+		TArray<FString> Present;
+		for (const FGameplayTag& Tag : Capability.GetActivationBlockedTags())
+		{
+			if (Claims.HasActiveTag(Tag))
+			{
+				Present.Add(Tag.ToString());
+			}
+		}
+		const FGameplayTagQuery& Query = Capability.GetActivationQuery();
+		const bool bQueryFails = !Query.IsEmpty() && !Query.Matches(Claims.MakeActiveTagContainer());
+		TArray<FString> Parts;
+		if (!Missing.IsEmpty()) Parts.Add(TEXT("missing:") + FString::Join(Missing, TEXT(",")));
+		if (!Present.IsEmpty()) Parts.Add(TEXT("present:") + FString::Join(Present, TEXT(",")));
+		if (bQueryFails) Parts.Add(TEXT("query:fails"));
+		return Parts.IsEmpty() ? TEXT("met") : FString::Join(Parts, TEXT(" "));
+	}
+
 	/** Publications are exact actor-scoped tags, listed with the capability that published them. */
 	FString FormatActivePublications(const UCapabilityComponent& Component)
 	{
@@ -98,6 +135,8 @@ namespace FCapabilityDebug
 		Row.bCouldActivate = Row.bCouldActivateApplicable && Component && Component->CanActivate(&Capability);
 		Row.CapabilityTags = FormatTags(Capability.GetCapabilityTags());
 		Row.Blockers = Component ? FormatMatchingBlockers(*Component, Capability) : TEXT("-");
+		Row.Requirements = FormatRequirements(Component, Capability);
+		Row.bRequirementsMet = Capability.MeetsActivationRequirements();
 		Row.ActivePublications = Component ? FormatActivePublications(*Component) : TEXT("-");
 		if (const UEnum* NetEnum = StaticEnum<ECapabilityNetMode>())
 		{
@@ -114,10 +153,10 @@ namespace FCapabilityDebug
 	{
 		const FString CouldActivate = Row.bCouldActivateApplicable ? (Row.bCouldActivate ? TEXT("yes") : TEXT("no")) : TEXT("n/a");
 		return FString::Printf(
-			TEXT("%s/%s [%s] %s group=%s order=%d reg=%llu active=%s%s duration=%.3f could=%s tags=%s blockers=%s published=%s net=%s/%s seq=%u queued=%d"),
+			TEXT("%s/%s [%s] %s group=%s order=%d reg=%llu active=%s%s duration=%.3f could=%s tags=%s blockers=%s requirements=%s published=%s net=%s/%s seq=%u queued=%d"),
 			*Row.OwnerName, *Row.ComponentName, *Row.DebugCategory, *Row.ClassName, *Row.TickGroupName,
 			Row.TickGroupOrder, Row.RegisterOrder, Row.bActive ? TEXT("yes") : TEXT("no"), Row.bSleeping ? TEXT(" (sleeping)") : TEXT(""), Row.Duration,
-			*CouldActivate, *Row.CapabilityTags, *Row.Blockers, *Row.ActivePublications, *Row.NetMode, *Row.NetSide, Row.LastSeq, Row.QueuedCrumbs);
+			*CouldActivate, *Row.CapabilityTags, *Row.Blockers, *Row.Requirements, *Row.ActivePublications, *Row.NetMode, *Row.NetSide, Row.LastSeq, Row.QueuedCrumbs);
 	}
 
 	void ExecuteFilterCommand(const TArray<FString>& Args, UWorld*)

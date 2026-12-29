@@ -31,6 +31,13 @@ void UBaseCapability::Initialize(AActor* InOwnerActor, UCapabilityComponent* InC
 {
 	OwnerActor = InOwnerActor;
 	CapabilityComp = InCapabilityComp;
+	OnActivationRequirementsChanged();
+}
+
+void UBaseCapability::OnActivationRequirementsChanged()
+{
+	bHasRequirements = HasActivationRequirements();
+	RequirementsCacheGeneration = 0;
 }
 
 void UBaseCapability::Shutdown()
@@ -43,8 +50,34 @@ void UBaseCapability::Shutdown()
 
 bool UBaseCapability::CouldActivate() const
 {
-	// Only the blocker verdict: ShouldActivate belongs to the schedule (it may read per-frame state or consume input).
-	return CapabilityComp && CapabilityComp->CanActivate(this);
+	// Blockers and requirements only: ShouldActivate belongs to the schedule (it may read per-frame state or consume input).
+	return CapabilityComp && CapabilityComp->CanActivate(this) && MeetsActivationRequirements();
+}
+
+bool UBaseCapability::HasActivationRequirements() const
+{
+	return !ActivationRequiredTags.IsEmpty() || !ActivationBlockedTags.IsEmpty() || !ActivationQuery.IsEmpty();
+}
+
+bool UBaseCapability::MeetsActivationRequirements() const
+{
+	return !bHasRequirements || EvaluateActivationRequirements();
+}
+
+bool UBaseCapability::EvaluateActivationRequirements() const
+{
+	if (!CapabilityComp)
+	{
+		return false;
+	}
+	const FCapabilityTagClaims& Claims = CapabilityComp->GetClaims();
+	if (RequirementsCacheGeneration != Claims.ActiveGeneration())
+	{
+		bRequirementsCache = Claims.HasAllActiveTags(ActivationRequiredTags) && !Claims.HasAnyActiveTag(ActivationBlockedTags)
+			&& (ActivationQuery.IsEmpty() || ActivationQuery.Matches(Claims.MakeActiveTagContainer()));
+		RequirementsCacheGeneration = Claims.ActiveGeneration();
+	}
+	return bRequirementsCache;
 }
 
 bool UBaseCapability::HasControl() const
@@ -199,6 +232,8 @@ void UBaseCapability::ResetForNewPlay()
 	ExpandedTagsSource = -1;
 	BlockCacheGeneration = 0;
 	bBlockCache = false;
+	RequirementsCacheGeneration = 0;
+	bRequirementsCache = false;
 	CrumbIndex = INDEX_NONE;
 	// A new play registers again and appends after every capability already in the schedule.
 	RegisterOrder = 0;
@@ -312,11 +347,12 @@ void UBaseCapability::ActivateFromDecision()
 	SetCapabilityActive(true);
 }
 
-void UBaseCapability::DeactivateFromDecision(bool bBlocked)
+void UBaseCapability::DeactivateFromDecision(bool bBlocked, bool bRequirementsLost)
 {
 	FCapabilityDeactivationParams Params;
 	Params.ControlTime = CapabilityComp->GetControlTimeNow();
 	Params.bBlocked = bBlocked;
+	Params.bRequirementsLost = bRequirementsLost;
 	PreDeactivation(Params);
 	DeactivationParams = MoveTemp(Params);
 	if (NetMode == ECapabilityNetMode::Crumb && CapabilityComp->IsNetworked())
@@ -348,6 +384,7 @@ void UBaseCapability::ApplyReplayedDeactivation(const FCapabilityCrumb& Crumb)
 	DeactivationParams.ControlTime = Crumb.ControlTime;
 	DeactivationParams.bReplayed = true;
 	DeactivationParams.bBlocked = false;
+	DeactivationParams.bRequirementsLost = false;
 	DeactivationParams.bRejected = false;
 	SetCapabilityActive(false);
 }
@@ -400,7 +437,9 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 				PollCountdown = InactivePollInterval;
 			}
 		}
-		if (bPoll && CapabilityComp->CanActivate(this) && ShouldActivate())
+		// Requirements are evaluated exactly where ShouldActivate would be: a request-only capability in its request's
+		// frame, a polled one on its poll frames. A request whose requirements are unmet expires, like a blocked one.
+		if (bPoll && CapabilityComp->CanActivate(this) && (!bHasRequirements || EvaluateActivationRequirements()) && ShouldActivate())
 		{
 			ActivateFromDecision();
 		}
@@ -411,9 +450,10 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 		if (bActive)
 		{
 			const bool bBlocked = bDeactivateWhenBlocked && IsBlockedNow();
-			if (bBlocked || ShouldDeactivate())
+			const bool bRequirementsLost = !bBlocked && bHasRequirements && bDeactivateWhenRequirementsLost && !EvaluateActivationRequirements();
+			if (bBlocked || bRequirementsLost || ShouldDeactivate())
 			{
-				DeactivateFromDecision(bBlocked);
+				DeactivateFromDecision(bBlocked, bRequirementsLost);
 			}
 		}
 		if (bPendingRemoval)

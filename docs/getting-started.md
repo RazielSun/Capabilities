@@ -99,6 +99,25 @@ and it never fires late. `Dash` then `Stun` cuts the dash short. `capabilities.D
 blocker on the dash's row. Blocking `Capability.Movement` blocks every child (`Capability.Movement.Dash`, `.Sprint`, ...); blocking a child
 never blocks the parent. `Capabilities->HasActiveTag(TAG_State_Stunned)` answers "is it stunned?" for UI or AI.
 
+### The other direction: a capability that refuses a state
+
+The stun pushes: it knows what it stops. A capability can also pull: declare the published tags it needs or refuses,
+and the core checks them before `ShouldActivate` (since 0.6.2). An emote that never starts while stunned, and stops when a
+stun lands:
+
+```cpp
+UMyEmoteCapability::UMyEmoteCapability()
+{
+	bActivatesOnRequestOnly = true;
+	ActivationBlockedTags.AddTag(TAG_State_Stunned);   // State.Stunned or any child of it
+	bDeactivateWhenRequirementsLost = true;            // off by default: then it only gates the start
+}
+```
+
+`ActivationRequiredTags` works the other way round (every tag must be published) and `ActivationQuery` takes an
+`FGameplayTagQuery` for what neither expresses. `capabilities.Dump` shows `requirements=present:State.Stunned` on the
+emote's row while it is refused. Which to use when: [contract.md](contract.md#requirements).
+
 ## 3. Input from Enhanced Input
 
 The actor binds input; capabilities never do. Give the character a `UCapabilityInputComponent` and two arrays:

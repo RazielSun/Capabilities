@@ -97,6 +97,8 @@ struct CAPABILITIES_API FCapabilityDeactivationParams
 	bool bReplayed = false;
 	/** Set when the capability stopped because a blocker matched it (bDeactivateWhenBlocked). */
 	bool bBlocked = false;
+	/** Set when the capability stopped because its activation requirements were lost (bDeactivateWhenRequirementsLost). */
+	bool bRequirementsLost = false;
 	/** Control side only: the server rejected this activation, so it is undone locally (nothing was relayed). */
 	bool bRejected = false;
 };

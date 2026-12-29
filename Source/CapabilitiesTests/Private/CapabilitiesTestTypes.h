@@ -52,6 +52,8 @@ public:
 	bool bWant = false;
 	bool bUseRequest = false;
 	FGameplayTag BlockTagWhenActive;
+	/** Published (AddActiveTag) while active. */
+	FGameplayTag PublishTagWhenActive;
 	TSubclassOf<UBaseCapability> RemoveOnTick;
 	TSubclassOf<UBaseCapability> RemoveOnInput;
 	int32 Activations = 0;
@@ -90,6 +92,15 @@ public:
 	void SetDebugCategory(FName Category) { DebugCategory = Category; }
 	void FireEvent(int32 Value) { CrumbEvent(TEXT("Probe"), FInstancedStruct::Make(FCapTestPayload{Value})); }
 	bool LastDeactivationBlocked() const { return GetDeactivationParams().bBlocked; }
+	bool LastDeactivationRequirementsLost() const { return GetDeactivationParams().bRequirementsLost; }
+	void SetRequirements(const TArray<FGameplayTag>& Required, const TArray<FGameplayTag>& Excluded, bool bDeactivateWhenLost)
+	{
+		ActivationRequiredTags = FGameplayTagContainer::CreateFromArray(Required);
+		ActivationBlockedTags = FGameplayTagContainer::CreateFromArray(Excluded);
+		bDeactivateWhenRequirementsLost = bDeactivateWhenLost;
+		OnActivationRequirementsChanged();
+	}
+	void SetActivationQuery(const FGameplayTagQuery& Query) { ActivationQuery = Query; OnActivationRequirementsChanged(); }
 
 	void Configure(ECapabilityTickGroup Group, int32 Order, const TArray<FGameplayTag>& Tags)
 	{
@@ -142,6 +153,10 @@ protected:
 		{
 			GetCapabilityComponent()->BlockCapabilities(BlockTagWhenActive, this);
 		}
+		if (PublishTagWhenActive.IsValid())
+		{
+			GetCapabilityComponent()->AddActiveTag(PublishTagWhenActive, this);
+		}
 		if (ConsumeInputTag.IsValid())
 		{
 			GetCapabilityInput()->ConsumeAction(ConsumeInputTag, this);
@@ -170,6 +185,10 @@ protected:
 		if (BlockTagWhenActive.IsValid() && !bLeakBlock && GetCapabilityComponent())
 		{
 			GetCapabilityComponent()->UnblockCapabilities(BlockTagWhenActive, this);
+		}
+		if (PublishTagWhenActive.IsValid() && GetCapabilityComponent())
+		{
+			GetCapabilityComponent()->RemoveActiveTag(PublishTagWhenActive, this);
 		}
 	}
 	virtual void TickActive(float DeltaTime) override

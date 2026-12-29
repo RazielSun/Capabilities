@@ -2,6 +2,37 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.2 — 2026-12-29
+
+A requirements layer (pull), next to the blockers (push). Nothing changes for a capability that declares no requirements.
+
+### Core
+- `UBaseCapability::ActivationRequiredTags`, `ActivationBlockedTags` and an optional `ActivationQuery`
+  (`FGameplayTagQuery`): checked against the component's published tags after the blockers and before
+  `ShouldActivate`, which is not called while they fail. A parent tag is met by a published child. Evaluated where
+  `ShouldActivate` would run: in a request's frame for `bActivatesOnRequestOnly` (a failed request expires, a later
+  publication does not wake it), on poll frames for `InactivePollInterval`.
+- `bDeactivateWhenRequirementsLost` (default off): the deciding side ends an active capability in the first frame its
+  requirements fail, before `ShouldDeactivate`; `FCapabilityDeactivationParams::bRequirementsLost` records it.
+- `MeetsActivationRequirements()`, `HasActivationRequirements()` and getters, public; `CouldActivate()` now includes
+  the requirements. `OnActivationRequirementsChanged()` for code that changes them after `Initialize`.
+- `FCapabilityTagClaims::ActiveGeneration()` changes on every publish edge; the verdict is cached per generation.
+  `HasAllActiveTags`, `HasAnyActiveTag`, `MakeActiveTagContainer` (published tags with parents, for a query). The
+  claims keep their 0.6.1 size: the new counter fits the padding, and no cached container is stored.
+- This absorbs the roadmap's "`FGameplayTagQuery` blockers" idea: a query is a requirement, not a blocker.
+- **Known issue:** `Capabilities.Perf` is slower than 0.6.1 on most rows (Blocks 10 about +38 %, Scale idle-polled
+  +23 %, Bench +5 %), with no requirements declared; the cause is not found
+  ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)).
+
+### Debugging
+- `FCapabilityDebugRow::Requirements` (`-`, `met`, or `missing:` / `present:` / `query:fails`) and `bRequirementsMet`;
+  `capabilities.Dump` prints `requirements=`.
+
+### Docs and tests
+- contract.md: *Requirements*, with when to push (blockers) and when to pull (requirements); getting started section 2
+  shows an emote that refuses a stun.
+- `Capabilities.Core.Requirements.*` (9 specs).
+
 ## 0.6.1 — 2026-12-29
 
 **Breaking:** a capability's own blocker claims no longer block it. Code that relied on a capability blocking itself

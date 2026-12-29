@@ -24,8 +24,23 @@ class CAPABILITIES_API UBaseCapability : public UObject
 public:
 	bool IsActive() const { return bActive; }
 	bool IsPendingRemoval() const { return bPendingRemoval; }
-	/** No blocker vetoes an activation now (the blocker verdict only; ShouldActivate belongs to the schedule). */
+	/**
+	 * No blocker vetoes an activation now and the activation requirements are met (ShouldActivate belongs to the
+	 * schedule and is not called).
+	 */
 	bool CouldActivate() const;
+	/**
+	 * The requirements layer: every ActivationRequiredTags tag is published on this capability's component, no
+	 * ActivationBlockedTags tag is, and ActivationQuery (when set) matches the published tags. A parent tag is met by a
+	 * published child. Always true without requirements; cached until a tag starts or stops being published.
+	 */
+	bool MeetsActivationRequirements() const;
+	/** Any of ActivationRequiredTags, ActivationBlockedTags or ActivationQuery is set. */
+	bool HasActivationRequirements() const;
+	const FGameplayTagContainer& GetActivationRequiredTags() const { return ActivationRequiredTags; }
+	const FGameplayTagContainer& GetActivationBlockedTags() const { return ActivationBlockedTags; }
+	const FGameplayTagQuery& GetActivationQuery() const { return ActivationQuery; }
+	bool DeactivatesWhenRequirementsLost() const { return bDeactivateWhenRequirementsLost; }
 	/**
 	 * True when a blocker claimed by anything but this capability matches one of its tags or their parents. A
 	 * capability's own claims never block it: a dash that blocks "Movement" while tagged "Movement.Dash" still sees a
@@ -82,6 +97,11 @@ protected:
 	 * With bDeactivateWhenBlocked the deciding side deactivates on its own; otherwise blockers only gate activation.
 	 */
 	bool IsBlockedNow() const;
+	/**
+	 * Requirements are read when the capability is initialized; call this after changing ActivationRequiredTags,
+	 * ActivationBlockedTags or ActivationQuery at runtime (it also drops the cached verdict).
+	 */
+	void OnActivationRequirementsChanged();
 	/** Runs on every side that sees the activation; read GetActivationParams() for the control side's payload. */
 	virtual void OnActivated();
 	virtual void TickActive(float DeltaTime);
@@ -152,7 +172,9 @@ private:
 	void UpdateCapability(float DeltaTime, uint64 FrameSerial);
 	void SetCapabilityActive(bool bNewActive);
 	void ActivateFromDecision();
-	void DeactivateFromDecision(bool bBlocked);
+	void DeactivateFromDecision(bool bBlocked, bool bRequirementsLost = false);
+	/** The cached verdict behind MeetsActivationRequirements; out of line so the schedule's hot path stays small. */
+	FORCENOINLINE bool EvaluateActivationRequirements() const;
 	void ApplyReplayedActivation(const FCapabilityCrumb& Crumb);
 	void ApplyReplayedDeactivation(const FCapabilityCrumb& Crumb);
 	/** Control side: the server refused this activation; deactivate locally without a crumb. */
@@ -188,6 +210,8 @@ private:
 	bool bSleeping = false;
 	bool bScheduled = false;
 	bool bQueuedForSchedule = false;
+	/** HasActivationRequirements() as of Initialize / OnActivationRequirementsChanged: the schedule's fast path. */
+	bool bHasRequirements = false;
 
 	// Cold.
 	UPROPERTY(Transient)
@@ -214,6 +238,9 @@ private:
 	mutable int32 ExpandedTagsSource = -1;
 	mutable uint32 BlockCacheGeneration = 0;
 	mutable bool bBlockCache = false;
+	// Requirements cache: the verdict for one active-tags generation of the component's claims.
+	mutable uint32 RequirementsCacheGeneration = 0;
+	mutable bool bRequirementsCache = false;
 
 	/** Index among the component's crumb capabilities (wire id); INDEX_NONE for other net modes. */
 	int32 CrumbIndex = INDEX_NONE;
@@ -221,6 +248,32 @@ private:
 	/** Clears per-play state when its component begins play again after EndPlay (a streamed level shown again). */
 	void ResetForNewPlay();
 
+protected:
+	// Requirements sit after the hot data on purpose: they are read only when declared (bHasRequirements), and the
+	// config and hot fields above keep their 0.6.1 layout.
+	/**
+	 * Requirements (pull): tags this capability needs published on its own component before ShouldActivate is asked.
+	 * A required parent is met by a published child ("State.Movement" by "State.Movement.Dashing").
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagContainer ActivationRequiredTags;
+
+	/** Requirements (pull): no tag of these, nor a child of one, may be published for an activation. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagContainer ActivationBlockedTags;
+
+	/** Requirements (pull): when set, must match the published tags (with their parents), e.g. "A and not B". */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagQuery ActivationQuery;
+
+	/**
+	 * The deciding side deactivates an active capability in the first capability frame its requirements are not met,
+	 * before ShouldDeactivate. Off by default: requirements then only gate activation, like blockers.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	bool bDeactivateWhenRequirementsLost = false;
+
+private:
 	friend class UCapabilityComponent;
 	friend class UCapabilitySystem;
 };
