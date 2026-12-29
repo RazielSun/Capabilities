@@ -52,6 +52,11 @@ public:
 	float GetDeactiveDuration() const;
 	/** Skipped by the schedule until something wakes it (see bActivatesOnRequestOnly and bSleepsUntilWoken). */
 	bool IsSleeping() const { return bSleeping; }
+	/**
+	 * Between two poll frames of InactivePollInterval (0.6.7): the schedule skips it without touching the object except
+	 * on its poll frames; anything that would wake a sleeper ends the doze at once.
+	 */
+	bool IsDozing() const { return bDozing; }
 	bool ActivatesOnRequestOnly() const { return bActivatesOnRequestOnly; }
 	bool SleepsUntilWoken() const { return bSleepsUntilWoken; }
 	/**
@@ -177,10 +182,19 @@ private:
 	uint64 WakeSerial = 0;
 	float ActiveDuration = 0.0f;
 	float DeactiveDuration = 0.0f;
-	float PollCountdown = 0.0f;
+	/** Between poll frames of InactivePollInterval (0.6.7; in the bytes of 0.6.6's float countdown, so no offset moved). */
+	bool bDozing = false;
 
 protected:
-	/** While inactive, evaluate ShouldActivate only every this many seconds (0 = every frame). Requests still apply at once. */
+	/**
+	 * While inactive, evaluate ShouldActivate only every this many seconds (0 = every frame). Since 0.6.7 the interval is
+	 * a whole number of capability frames: after a poll that did not activate it, the capability dozes for
+	 * round(InactivePollInterval / the frame's dilated delta) frames (2 to 255; 1 or less polls every frame) and polls on
+	 * the frames its component's phase selects, so actors spawned together poll on different frames. The schedule skips
+	 * it untouched in between. Requests, Wake(), wake sources, activation and control changes end the doze at once (the
+	 * soonest slot, as without an interval); a capability held by someone else's blocker does not doze, so a released
+	 * block is seen in the frame polling sees it. Active capabilities never doze.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Capability", meta = (ClampMin = "0"))
 	float InactivePollInterval = 0.0f;
 
@@ -297,7 +311,9 @@ private:
 	/** Inactive and nothing to decide here this frame: leave the schedule until woken (bPolled: it was asked this frame). */
 	void MaybeSleep(EDecision Decision, bool bPolled);
 	void Sleep();
-	/** Back on the schedule, nothing more (activation, requests, control changes): the slot's awake flag. */
+	/** InactivePollInterval: after a poll that did not activate it, skip the frames until its next poll frame (0.6.7). */
+	FORCENOINLINE void MaybeDoze(float DilatedDelta, uint64 FrameSerial);
+	/** Back on the schedule every frame, nothing more (activation, requests, control changes; ends a sleep or a doze). */
 	void WakeSlot();
 	/** A wake source: decide in the slot of frame Serial (and stay awake until then), then wake the slot. */
 	void WakeToDecide(uint64 Serial);

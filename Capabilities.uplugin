@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 12,
-	"VersionName": "0.6.6",
+	"Version": 13,
+	"VersionName": "0.6.7",
 	"FriendlyName": "Capabilities",
 	"Description": "Small native behaviour units: one bounded C++ behaviour per capability, coordinated through actor-scoped gameplay tags and one ordered schedule per world, networked with a control-side crumb trail.",
 	"Category": "Gameplay",

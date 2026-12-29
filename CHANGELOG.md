@@ -2,6 +2,44 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.7 — 2026-12-29
+
+`InactivePollInterval` fixed: a staggered, exact doze instead of a per-frame countdown. A capability without an
+interval behaves as in 0.6.6. Hosts rebuild (the schedule block has a phase array; no field of `UBaseCapability`
+moved).
+
+### Core
+- **Behaviour change: `InactivePollInterval` counts whole frames.** The property keeps its name and its unit (seconds):
+  after a slot that leaves the capability inactive it dozes for round(interval / the frame's dilated delta) capability
+  frames, clamped to 2..255 (1 or less polls every frame), and polls on the frames where
+  `(frame serial + component phase) % N == 0`. Under fixed deltas the poll frames are exact and deterministic; a long
+  frame no longer brings the next poll forward, and an interval above 255 frames polls every 255. 0.6.6 counted seconds
+  down: actors spawned in one frame all polled in the same frame (full-cost spikes), float residue made an interval of
+  4 frames poll every 5th, and the slot ran on every skipped frame.
+- The schedule's per-slot awake byte carries the doze stride (0 asleep, 1 every frame, N dozing); a dozing slot is
+  skipped without touching the capability object. Each component gets a schedule phase when it registers
+  (consecutive, wrapping at 256), stored beside the slot, so compaction keeps every poll frame.
+  The poll-frame test is out of line: the scan over sleeping slots costs what it did in 0.6.6 (inlined, it was about
+  45 % slower in the PostPhysics and LateUpdate loops of `Perf.Scale 5000x20 request-only`, 18 % on the row).
+- Requests, `Wake()`, wake tags, input edges, activation (replayed too) and control changes end the doze at once: the
+  capability decides in its soonest slot, as without an interval. A capability held by a blocker of someone else does
+  not doze, so a released block is seen in the frame polling sees it (whatever releases it: unblock, pruning, net
+  blocks). Active capabilities never doze.
+- `IsDozing()`, `UCapabilitySystem::CountDozing()`, `SetScheduleSlotMark`; `CountAwake()` counts dozing slots once
+  (it summed the byte). The debug dump marks a dozing row `(dozing)`. `GetDeactiveDuration()` stays exact while dozing.
+
+### Tests
+- `Capabilities.Core.PollInterval.*` (5 new): exact frames (4 frames at 60 Hz, 0.1 s at 30 Hz, one frame polls every
+  frame, idle time exact, nothing asked on skipped frames), stagger (100 actors spawned together: 25 polls in every
+  frame; a compacting block keeps the poll frames), every wake against an unthrottled twin, blockers and active
+  capabilities against a twin, determinism over two worlds.
+- `Core.PollInterval` (renamed `Core.PollInterval.SixFrames`: as a leaf beside the new group it no longer ran) and
+  `Core.Requirements.PolledAndRequestOnly` expect exact frames.
+- `Capabilities.Perf.Scale` has a row `1000x20 interval-polled 4f`.
+
+### Docs
+- contract.md *Sleeping* (`InactivePollInterval`); roadmap: poll LOD research, phases 1 and 2 deferred with their numbers.
+
 ## 0.6.6 — 2026-12-29
 
 Sleep instead of polling: wake sources, same-frame requests and runtime sleep switches. A capability that declares none

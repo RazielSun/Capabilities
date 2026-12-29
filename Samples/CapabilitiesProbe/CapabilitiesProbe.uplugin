@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 11,
-	"VersionName": "0.6.6",
+	"Version": 12,
+	"VersionName": "0.6.7",
 	"FriendlyName": "Capabilities Probe",
 	"Description": "Test probe for the Capabilities plugin: with -CapProbe on the command line it attaches a capability component with generic crumb capabilities and a bot to every Character, so any project can run single-player and multi-process checks without host code. Inert without the flag.",
 	"Category": "Testing",

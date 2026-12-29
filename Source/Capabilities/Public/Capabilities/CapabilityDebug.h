@@ -22,6 +22,8 @@ struct FCapabilityDebugRow
 	uint64 RegisterOrder = 0;
 	bool bActive = false;
 	bool bSleeping = false;
+	/** Between InactivePollInterval poll frames (0.6.7); shown as idle, with "(dozing)" in the dump. */
+	bool bDozing = false;
 	/** Active duration while active, deactive duration otherwise. */
 	float Duration = 0.0f;
 	/** Inactive rows: no blocker vetoes an activation (the debug view never calls ShouldActivate, which is game code). */

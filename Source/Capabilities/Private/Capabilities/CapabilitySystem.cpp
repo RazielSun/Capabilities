@@ -45,6 +45,15 @@ namespace
 		return Object && !Object->HasAnyFlags(RF_MirroredGarbage);
 	}
 
+	/**
+	 * A dozing slot's poll frame test (0.6.7). Out of line on purpose: inlined, the phase array's pointer slowed the slot
+	 * loop's scan over sleeping slots by about 40 % in the request-only benchmarks.
+	 */
+	FORCENOINLINE bool IsDozePollFrame(const FCapabilityScheduleBlock& Block, int32 Index, uint8 Stride, uint64 FrameSerial)
+	{
+		return (FrameSerial + Block.Phase[Index]) % Stride == 0;
+	}
+
 	bool ScheduleLess(const UBaseCapability& Left, const UBaseCapability& Right)
 	{
 		if (Left.GetTickGroup() != Right.GetTickGroup())
@@ -262,6 +271,11 @@ void UCapabilitySystem::FlushDeferredComponentOps()
 
 void UCapabilitySystem::RegisterComponent(UCapabilityComponent* Component)
 {
+	if (Component)
+	{
+		// Before its capabilities merge (next frame start); a tear-off re-registers without coming here and keeps it.
+		Component->SchedulePhase = static_cast<uint8>(NextComponentPhase++);
+	}
 	ApplyComponentOp(Component, EComponentOp::Register);
 }
 
@@ -381,12 +395,14 @@ void UCapabilitySystem::CompactBlock(int32 BlockIndex)
 		{
 			Block.Slots[Write] = Capability;
 			Block.Awake[Write] = Block.Awake[Read];
+			Block.Phase[Write] = Block.Phase[Read];
 			Capability->ScheduleIndex = Write;
 		}
 		++Write;
 	}
 	Block.Slots.SetNum(Write, EAllowShrinking::No);
 	Block.Awake.SetNum(Write, EAllowShrinking::No);
+	Block.Phase.SetNum(Write, EAllowShrinking::No);
 	Block.Holes = 0;
 }
 
@@ -450,6 +466,7 @@ void UCapabilitySystem::MergePendingAdds()
 		Capability->ScheduleBlock = BlockIndex;
 		Capability->ScheduleIndex = Block.Slots.Add(Capability);
 		Block.Awake.Add(Capability->bSleeping ? 0 : 1);
+		Block.Phase.Add(Capability->CapabilityComp ? Capability->CapabilityComp->SchedulePhase : 0);
 		Capability->bScheduled = true;
 		++NumScheduled;
 	}
@@ -472,7 +489,7 @@ void UCapabilitySystem::ComputePhaseRanges()
 	bRangesDirty = false;
 }
 
-void UCapabilitySystem::SetScheduleSlotAwake(UBaseCapability* Capability, bool bAwake)
+void UCapabilitySystem::SetScheduleSlotMark(UBaseCapability* Capability, uint8 Mark)
 {
 	if (!Capability || !Capability->bScheduled || !Blocks.IsValidIndex(Capability->ScheduleBlock))
 	{
@@ -482,7 +499,7 @@ void UCapabilitySystem::SetScheduleSlotAwake(UBaseCapability* Capability, bool b
 	const int32 Slot = Capability->ScheduleIndex;
 	if (Block.Slots.IsValidIndex(Slot) && Block.Slots[Slot] == Capability)
 	{
-		Block.Awake[Slot] = bAwake ? 1 : 0;
+		Block.Awake[Slot] = Mark;
 	}
 }
 
@@ -504,9 +521,22 @@ int32 UCapabilitySystem::CountAwake() const
 	int32 Count = 0;
 	for (const FCapabilityScheduleBlock& Block : Blocks)
 	{
-		for (const uint8 Flag : Block.Awake)
+		for (const uint8 Mark : Block.Awake)
 		{
-			Count += Flag;
+			Count += Mark != 0 ? 1 : 0;
+		}
+	}
+	return Count;
+}
+
+int32 UCapabilitySystem::CountDozing() const
+{
+	int32 Count = 0;
+	for (const FCapabilityScheduleBlock& Block : Blocks)
+	{
+		for (const uint8 Mark : Block.Awake)
+		{
+			Count += Mark > 1 ? 1 : 0;
 		}
 	}
 	return Count;
@@ -592,14 +622,25 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 		CursorSlot = -1;
 		for (int32 Index = 0; Index < End; ++Index)
 		{
-			if (!AwakeSlots[Index])
+			const uint8 Mark = AwakeSlots[Index];
+			if (!Mark)
 			{
 				continue; // sleeping or removed: not even the capability object is touched
+			}
+			if (Mark != 1 && !IsDozePollFrame(Block, Index, Mark, FrameSerial))
+			{
+				continue; // dozing (InactivePollInterval): only its poll frames run it, untouched in between
 			}
 			UBaseCapability* Capability = Slots[Index];
 			if (IsLive(Capability) && !Capability->bPendingRemoval)
 			{
 				CursorSlot = Index;
+				if (Mark != 1)
+				{
+					// A dozing capability's poll frame: awake for this slot (the dozed time, this frame's included, is
+					// folded in); it dozes again at the end of its slot if it stays idle.
+					Capability->WakeSlot();
+				}
 #if CPUPROFILERTRACE_ENABLED
 				if (CapabilitySystemCVars::bProfileScopes)
 				{

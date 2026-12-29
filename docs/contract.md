@@ -85,8 +85,19 @@ the object.
   holds it: then it keeps polling, so a released block is seen in the slot polling would see it. It wakes on its wake
   sources (below), `RequestActivation()` and `Wake()`. Exactly like polling when `ShouldActivate` reads nothing but its
   wake sources and what `Initialize` fixed. `bActivatesOnRequestOnly` wins when both are set.
-- `InactivePollInterval`: an inactive capability evaluates `ShouldActivate` only every N seconds; requests and wakes
-  still apply at once.
+- `InactivePollInterval` (seconds; whole frames since 0.6.7): after a slot that leaves it inactive, a polled capability
+  **dozes** for N = round(interval / the frame's dilated delta) capability frames (2 to 255; N of 1 or less polls every
+  frame) and polls only on the frames where `(frame serial + its component's phase) % N == 0`. The phase is given to
+  each component when it registers (consecutive components, consecutive phases), so actors spawned together poll on
+  different frames, and it survives a block compacting. The schedule skips a dozing slot without touching the object.
+  Requests, `Wake()`, wake tags, input edges, activation (replayed too) and control changes end the doze at once: the
+  capability decides in its soonest slot, the frame it would decide in without an interval. A capability held by a
+  blocker of someone else does not doze (a release is seen in the frame polling sees it); an active one never dozes
+  (blocks, lost requirements and `ShouldDeactivate` still end it in the same frame). Requirement tags are no wake source
+  of a polled capability: a publication is seen on its next poll frame, as before. `IsDozing()`,
+  `UCapabilitySystem::CountDozing()` and the debug dump (`(dozing)`) show the state; `CountAwake()` counts it as awake.
+  0.6.6 counted seconds down per frame: every actor spawned in one frame polled in the same frame, an interval of 4
+  frames polled every 5th, and skipped frames still ran the slot.
 - `GetDeactiveDuration()` keeps counting while a capability sleeps. `IsSleeping()` and the debug dump show the state.
 
 **Wake sources** (0.6.6). A wake makes the capability decide in its soonest slot: this frame if its slot is still ahead,

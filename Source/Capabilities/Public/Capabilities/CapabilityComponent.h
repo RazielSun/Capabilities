@@ -387,6 +387,11 @@ private:
 	bool bCrumbTableBuilt = false;
 	/** BeginPlay adds the default capabilities: the table is built once at its end (no composition change). */
 	bool bInBeginPlay = false;
+	/**
+	 * Set by UCapabilitySystem::RegisterComponent (0.6.7): the frame offset its dozing capabilities poll on. Read only when
+	 * capabilities merge into the schedule, so it sits in cold padding, not beside the flags the schedule reads.
+	 */
+	uint8 SchedulePhase = 0;
 	/** FPlatformTime of the last composition-mismatch error and notice to the control client (throttling). */
 	double CompositionMismatchLogTime = -1.0e9;
 	double CompositionMismatchNoticeTime = -1.0e9;

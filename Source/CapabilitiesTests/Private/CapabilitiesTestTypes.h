@@ -89,6 +89,8 @@ public:
 	TArray<uint64> DeactivationSerials;
 	/** WasActivationRequestedThisFrame as ShouldActivate saw it the last time it ran. */
 	mutable bool bLastAskWasRequest = false;
+	/** Frame serial of every ShouldActivate call (0.6.7 poll interval specs). */
+	mutable TArray<uint64> AskSerials;
 
 	mutable int32 ShouldActivateCalls = 0;
 	/** bUseRequest: seconds the capability stays active (default: until removed). */
@@ -140,6 +142,7 @@ protected:
 	{
 		++ShouldActivateCalls;
 		bLastAskWasRequest = WasActivationRequestedThisFrame();
+		AskSerials.Add(FrameSerialNow());
 		if (HeldInputTag.IsValid())
 		{
 			return GetCapabilityInput() && GetCapabilityInput()->IsActioning(HeldInputTag);
@@ -299,6 +302,7 @@ public:
 	}
 	static constexpr bool bHasRequestOnly = true;
 	void SetRequestOnly(bool bValue) { bActivatesOnRequestOnly = bValue; }
+	void SetPollInterval(float Seconds) { InactivePollInterval = Seconds; }
 
 protected:
 	virtual bool ShouldActivate() const override { return bUseRequest ? WasActivationRequestedThisFrame() : bWant; }

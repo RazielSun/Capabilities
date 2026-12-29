@@ -496,7 +496,7 @@ bool FCapTestsSleepTest::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCapTestsPollIntervalTest, "Capabilities.Core.PollInterval", CapTests::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCapTestsPollIntervalTest, "Capabilities.Core.PollInterval.SixFrames", CapTests::Flags)
 bool FCapTestsPollIntervalTest::RunTest(const FString&)
 {
 	FTestWorld W;
@@ -506,9 +506,10 @@ bool FCapTestsPollIntervalTest::RunTest(const FString&)
 	FTestWorld::Finish(Actor);
 	W.Tick(60);
 	AddInfo(FString::Printf(TEXT("ShouldActivate calls in 60 frames with a 0.1 s interval: %d"), Slow->ShouldActivateCalls));
-	TestTrue(TEXT("polled about ten times a second"), Slow->ShouldActivateCalls >= 9 && Slow->ShouldActivateCalls <= 11);
+	// 0.6.7: whole frames. The first slot polls, then frames 6, 12, ... 60 (the first component's phase is 0).
+	TestEqual(TEXT("polled in its first frame and then every 6th"), Slow->ShouldActivateCalls, 11);
 	Slow->bWant = true;
-	W.Tick(8);
+	W.Tick(6);
 	TestTrue(TEXT("still activates within one interval"), Slow->IsActive());
 	return true;
 }
@@ -1571,6 +1572,8 @@ namespace CapTests
 		int32 Blocks = 0;
 		/** Request-driven capabilities poll their predicate instead (bWant=false): the 0.3 way to write them. */
 		bool bPollIdle = false;
+		/** InactivePollInterval of the request-driven capabilities (0 = poll every frame; 0.6.7 row). */
+		float PollInterval = 0.0f;
 	};
 
 	void RunScaleBench(FAutomationTestBase& Test, const FScaleBench& Cfg)
@@ -1608,6 +1611,7 @@ namespace CapTests
 				{
 					Cap->bUseRequest = true;
 					Cap->SetRequestOnly(Cfg.bRequestOnly);
+					Cap->SetPollInterval(Cfg.PollInterval);
 				}
 				Caps.Add(Cap);
 			}
@@ -1816,6 +1820,11 @@ bool FCapTestsScaleTest::RunTest(const FString&)
 	Big.Label = TEXT("5000x20 request-only");
 	Big.Actors = 5000;
 	RunScaleBench(*this, Big);
+	// InactivePollInterval of 4 frames on the idle-polled workload: a quarter of the polls each frame (staggered, 0.6.7).
+	FScaleBench Interval = Poll;
+	Interval.Label = TEXT("1000x20 interval-polled 4f");
+	Interval.PollInterval = 4.0f * Dt;
+	RunScaleBench(*this, Interval);
 	return true;
 }
 

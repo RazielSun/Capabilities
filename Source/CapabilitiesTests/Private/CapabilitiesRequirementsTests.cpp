@@ -200,13 +200,14 @@ bool FCapTestsRequirementsSleepingTest::RunTest(const FString&)
 
 	FRequirementsScene P;
 	P.Probe->SetRequirements({ReqArmed()}, {}, false);
-	P.Probe->SetPollInterval(1.0f);
+	P.Probe->SetPollInterval(10.0f * Dt); // 0.6.7: ten capability frames at this delta
 	P.Probe->bWant = true;
 	P.W.Tick(); // poll frame: requirements fail
 	P.Caps()->AddActiveTag(ReqArmed(), P.Source);
 	P.W.Tick();
 	TestFalse(TEXT("a polled capability checks requirements only on its poll frames"), P.Probe->IsActive());
-	P.W.Tick(1, 1.0f);
+	TestTrue(TEXT("a publication does not end its doze (requirement tags wake only bSleepsUntilWoken)"), P.Probe->IsDozing());
+	P.W.Tick(9);
 	TestTrue(TEXT("and activates on the next one"), P.Probe->IsActive());
 	return true;
 }

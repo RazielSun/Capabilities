@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 2,
-	"VersionName": "0.6.6",
+	"Version": 3,
+	"VersionName": "0.6.7",
 	"FriendlyName": "Capabilities Demo",
 	"Description": "Code-only sample for the Capabilities plugin: a small arena built at runtime from engine basic shapes and a pawn with sprint, dash, jump, emote and a stun pad. No assets; run it on /Engine/Maps/Entry with ?game=/Script/CapabilitiesDemo.CapDemoGameMode.",
 	"Category": "Samples",

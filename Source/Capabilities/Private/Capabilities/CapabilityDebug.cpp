@@ -131,6 +131,7 @@ namespace FCapabilityDebug
 		Row.RegisterOrder = Capability.GetRegisterOrder();
 		Row.bActive = Capability.IsActive();
 		Row.bSleeping = Capability.IsSleeping();
+		Row.bDozing = Capability.IsDozing();
 		Row.Duration = Row.bActive ? Capability.GetActiveDuration() : Capability.GetDeactiveDuration();
 		Row.bCouldActivateApplicable = !Row.bActive;
 		// Blockers only: ShouldActivate is game code (it may consume input, count calls or expect a request this frame).
@@ -157,7 +158,8 @@ namespace FCapabilityDebug
 		return FString::Printf(
 			TEXT("%s/%s [%s] %s group=%s order=%d reg=%llu active=%s%s duration=%.3f could=%s tags=%s blockers=%s requirements=%s published=%s net=%s/%s seq=%u queued=%d"),
 			*Row.OwnerName, *Row.ComponentName, *Row.DebugCategory, *Row.ClassName, *Row.TickGroupName,
-			Row.TickGroupOrder, Row.RegisterOrder, Row.bActive ? TEXT("yes") : TEXT("no"), Row.bSleeping ? TEXT(" (sleeping)") : TEXT(""), Row.Duration,
+			Row.TickGroupOrder, Row.RegisterOrder, Row.bActive ? TEXT("yes") : TEXT("no"), Row.bSleeping ? TEXT(" (sleeping)") : Row.bDozing ? TEXT(" (dozing)") : TEXT(""),
+			Row.Duration,
 			*CouldActivate, *Row.CapabilityTags, *Row.Blockers, *Row.Requirements, *Row.ActivePublications, *Row.NetMode, *Row.NetSide, Row.LastSeq, Row.QueuedCrumbs);
 	}
 

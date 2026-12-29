@@ -48,8 +48,13 @@ struct FCapabilityScheduleBlock
 	/** Null = hole (a removed capability). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBaseCapability>> Slots;
-	/** Parallel to Slots: 0 = sleeping or hole (skipped without touching the capability object). */
+	/**
+	 * Parallel to Slots: 0 = sleeping or hole (skipped without touching the capability object), 1 = runs every frame,
+	 * N > 1 = dozing (InactivePollInterval, 0.6.7): runs only in frames where (frame serial + Phase) % N == 0.
+	 */
 	TArray<uint8> Awake;
+	/** Parallel to Slots: the owning component's schedule phase (staggers dozing capabilities across actors). */
+	TArray<uint8> Phase;
 	int32 Holes = 0;
 	/** Index of this block in the system's BlockOrder (the schedule position used by same-frame requests). */
 	int32 OrderPosition = 0;
@@ -135,10 +140,14 @@ public:
 	const TSet<TObjectPtr<UCapabilityComponent>>& GetNetComponents() const { return NetComponents; }
 	/** Sum of the schedule's frame deltas (sleeping capabilities measure their idle time with it). */
 	double GetScheduleTime() const { return ScheduleTime; }
-	/** Scheduled capabilities that are not sleeping (O(n), for stats and tests). */
+	/** Scheduled capabilities that are not sleeping, dozing ones included (O(n), for stats and tests). */
 	int32 CountAwake() const;
+	/** Scheduled capabilities dozing between InactivePollInterval poll frames (O(n), for stats and tests; 0.6.7). */
+	int32 CountDozing() const;
 	/** UBaseCapability::Sleep/Wake: flips the capability's slot in the awake mask. */
-	void SetScheduleSlotAwake(UBaseCapability* Capability, bool bAwake);
+	void SetScheduleSlotAwake(UBaseCapability* Capability, bool bAwake) { SetScheduleSlotMark(Capability, bAwake ? 1 : 0); }
+	/** The slot's mark in the awake mask: 0 asleep, 1 every frame, N > 1 dozing (see FCapabilityScheduleBlock::Awake). */
+	void SetScheduleSlotMark(UBaseCapability* Capability, uint8 Mark);
 
 private:
 	void EnsurePhaseTicks();
@@ -202,6 +211,8 @@ private:
 
 	uint64 FrameSerial = 0;
 	uint64 NextRegisterOrder = 0;
+	/** The next component's schedule phase (wraps at 256): consecutive components doze on consecutive frames. */
+	uint32 NextComponentPhase = 0;
 	/**
 	 * Where this frame's slot loop is: the BlockOrder position of the block running or last run and the slot index in it
 	 * (-1 before its first slot, MAX_int32 once it is done). MAX_int32 / MAX_int32 between frames. GetSoonestSerialFor.

@@ -180,7 +180,7 @@ bool UBaseCapability::HasPendingDecision(uint64 FrameSerial) const
 
 float UBaseCapability::GetDeactiveDuration() const
 {
-	if (!bSleeping)
+	if (!bSleeping && !bDozing)
 	{
 		return DeactiveDuration;
 	}
@@ -197,17 +197,43 @@ void UBaseCapability::Sleep()
 		return; // a capability waiting for its first schedule slot runs once before it may sleep
 	}
 	bSleeping = true;
-	SleepStartTime = System->GetScheduleTime();
+	if (!bDozing)
+	{
+		SleepStartTime = System->GetScheduleTime(); // a doze already started the idle clock
+	}
+	bDozing = false;
 	System->SetScheduleSlotAwake(this, false);
+}
+
+void UBaseCapability::MaybeDoze(float DilatedDelta, uint64 FrameSerial)
+{
+	// Only a polled capability that decides here and is still inactive after its slot, with nothing due in a later frame
+	// and no blocker of someone else on it (a held one keeps polling, so the release is seen in the frame polling sees it).
+	if (bActive || bSleeping || bDozing || bPendingRemoval || bActivatesOnRequestOnly || !bScheduled || !CapabilityComp
+		|| CapabilityComp->IsEndingPlay() || HasPendingDecision(FrameSerial) || !CapabilityComp->CanActivate(this))
+	{
+		return;
+	}
+	// Whole frames at this frame's delta: exact under fixed deltas, still about InactivePollInterval seconds at any rate.
+	const float Frames = DilatedDelta > UE_SMALL_NUMBER ? FMath::Min(InactivePollInterval / DilatedDelta, 255.0f) : 255.0f;
+	const int32 Stride = FMath::Clamp(FMath::RoundToInt(Frames), 1, 255);
+	UCapabilitySystem* System = Stride > 1 ? GetSystem() : nullptr;
+	if (!System)
+	{
+		return;
+	}
+	bDozing = true;
+	SleepStartTime = System->GetScheduleTime(); // includes this frame, already in DeactiveDuration
+	System->SetScheduleSlotMark(this, static_cast<uint8>(Stride));
 }
 
 void UBaseCapability::WakeSlot()
 {
-	if (!bSleeping)
+	if (!bSleeping && !bDozing)
 	{
 		return;
 	}
-	bSleeping = false;
+	bSleeping = bDozing = false;
 	if (UCapabilitySystem* System = GetSystem())
 	{
 		// The schedule time includes the current frame: its slot must not add that frame again (WakeSerial).
@@ -281,8 +307,8 @@ void UBaseCapability::ResetForNewPlay()
 {
 	// Per-play bookkeeping only: authored settings stay. Shutdown already left it inactive and detached.
 	RequestedSerial = FollowingRequestSerial = WakeSerial = DecideSerial = 0;
-	ActiveDuration = DeactiveDuration = PollCountdown = 0.0f;
-	bActive = bPendingRemoval = bSleeping = bScheduled = bQueuedForSchedule = false;
+	ActiveDuration = DeactiveDuration = 0.0f;
+	bActive = bPendingRemoval = bSleeping = bDozing = bScheduled = bQueuedForSchedule = false;
 	CachedSystem.Reset();
 	CachedInput.Reset();
 	bInputLookedUp = false;
@@ -490,15 +516,7 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 			// Woken for another reason (control change, offline, first frame): no request or wake source, no decision.
 			bPoll = false;
 		}
-		else if (bPoll && InactivePollInterval > 0.0f && !WasActivationRequestedThisFrame() && DecideSerial != FrameSerial)
-		{
-			PollCountdown -= Dilated;
-			bPoll = PollCountdown <= 0.0f;
-			if (bPoll)
-			{
-				PollCountdown = InactivePollInterval;
-			}
-		}
+		// InactivePollInterval needs no test here: a dozing capability runs only on its poll frames and when woken (0.6.7).
 		// Requirements are evaluated exactly where ShouldActivate would be: a request-only capability in its request's
 		// frame, a polled one on its poll frames. A request whose requirements are unmet expires, like a blocked one.
 		if (bPoll && CapabilityComp->CanActivate(this) && (!bHasRequirements || EvaluateActivationRequirements()) && ShouldActivate())
@@ -538,5 +556,9 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 		&& !CapabilityComp->IsEndingPlay())
 	{
 		MaybeSleep(Decision, bPoll);
+	}
+	if (InactivePollInterval > 0.0f && Decision == EDecision::Decide)
+	{
+		MaybeDoze(Dilated, FrameSerial);
 	}
 }
