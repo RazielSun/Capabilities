@@ -300,6 +300,12 @@ private:
 	void WakeAllCapabilities();
 	/** System, every frame: a control flip noticed without a control-state change (late player state) wakes sleepers. */
 	void WakeIfControlFlipped();
+	/** Wake sources (0.6.6): the capabilities that declared a tag, rebuilt from them when marked dirty. */
+	void RebuildWakeIndex();
+	/** A published tag started or stopped: its sleepers decide in their soonest slot. Free without wake sources. */
+	void WakeOnTagEdge(FGameplayTag Tag);
+	/** UCapabilityInputComponent::RecordStarted: capabilities that wake on this input decide in the edge's frame. */
+	void WakeOnInputEdge(FGameplayTag InputTag, uint64 EdgeSerial);
 
 	// Network internals (driven by UCapabilitySystem).
 	/** The batch is the RPC's own parameter (or a stored copy): decoded and normalized in place, crumbs moved out. */
@@ -364,6 +370,11 @@ private:
 	bool bNetworked = false;
 	bool bRegistered = false;
 	bool bBeganPlay = false;
+	// Wake index state (0.6.6), in the padding before Claims: a tag edge reads them on a line it touches anyway.
+	/** Composition or a capability's wake sources changed: rebuild before the next edge. */
+	bool bWakeIndexDirty = true;
+	bool bHasTagWakes = false;
+	bool bHasInputWakes = false;
 	/** Blockers and published tags (weak instigators: no GC references needed). */
 	FCapabilityTagClaims Claims;
 
@@ -459,6 +470,15 @@ private:
 	bool bTearOffAfterCrumbs = false;
 	FCapabilityNetStats NetStats;
 
+	/** One declared wake source: the capability decides when this tag has an edge (BaseCapability WakeTags/WakeInputTags). */
+	struct FWakeEntry
+	{
+		FGameplayTag Tag;
+		UBaseCapability* Capability = nullptr; // kept alive by Capabilities; the index is rebuilt after every change
+	};
+	TArray<FWakeEntry> TagWakes;
+	TArray<FWakeEntry> InputWakes;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bTestRemoteControl = false;
 	TArray<FCapabilityCrumbBatch> TestRelays;
@@ -468,5 +488,6 @@ private:
 
 	friend class UCapabilitySystem;
 	friend class UBaseCapability;
+	friend class UCapabilityInputComponent;
 	friend class FCapabilityComponentServerState;
 };

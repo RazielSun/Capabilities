@@ -32,8 +32,10 @@ Rules for a coding agent working inside the Capabilities plugin. A host project'
 - `Samples/CapabilitiesDemo` is the learning sample: a plugin of its own, code only (engine basic shapes, no `.umap` or
   `.uasset`), tags under `CapDemo.`, tests `Capabilities.Demo.*`; `check_plugin.py` builds every `Samples/` plugin. Keep
   its README, `capdemo.Tour` and its specs in step with what it shows.
-- Request-driven capabilities (abilities, actions) set `bActivatesOnRequestOnly`: they sleep while idle. Code that
-  wakes a capability for any other reason goes through `UBaseCapability::Wake` (activation already does).
+- Request-driven capabilities (abilities, actions) set `bActivatesOnRequestOnly`: they sleep while idle. Press-driven
+  and state-driven ones declare wake sources (`GetWakeInputTags`, `GetWakeTags`, `bSleepsUntilWoken`) only where the
+  result equals polling (contract.md *Sleeping*); anything else that changes a sleeper's verdict calls the public
+  `UBaseCapability::Wake`. Wake and request timing is held by `Capabilities.Core.Wake`.
 - The batch wire format lives in `CapabilityWire.cpp`; change it together with `Capabilities.Core.NetWire` and
   check `Capabilities.Perf.WireSize` before/after. Capabilities travel by crumb-table index: never change a
   component's crumb capabilities on one machine only.

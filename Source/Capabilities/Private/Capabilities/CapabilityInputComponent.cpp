@@ -123,6 +123,11 @@ void UCapabilityInputComponent::RecordStarted(FGameplayTag InputTag, const FInpu
 	State.Value = Value;
 	State.StartedSerial = GetTargetSerial();
 	State.bActioning = true;
+	if (UCapabilityComponent* Capabilities = GetCapabilities())
+	{
+		// 0.6.6: sleepers that declared this input (WakeInputTags) decide in the frame the edge is stamped for.
+		Capabilities->WakeOnInputEdge(InputTag, State.StartedSerial);
+	}
 }
 
 void UCapabilityInputComponent::RecordTriggered(FGameplayTag InputTag, const FInputActionValue& Value)

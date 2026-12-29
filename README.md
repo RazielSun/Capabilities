@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.5_beta-orange.svg" alt="Version 0.6.5 beta">
+  <img src="https://img.shields.io/badge/version-0.6.6_beta-orange.svg" alt="Version 0.6.6 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.5, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.6, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -37,8 +37,9 @@ Capabilities splits that class by behaviour and makes the rules between behaviou
 - **One order for the whole world.** Every capability of every actor runs in one schedule, by tick group, then group
   order, then registration, inside three engine tick phases (before movement, after physics, after cameras). Input
   is read before movement on the same frame; gameplay after it.
-- **Idle costs nothing.** A request-driven capability (an ability, an emote) sleeps until `RequestCapability`; a
-  polled one can check every N seconds. The plugin's benchmark runs 5000 actors with 20 capabilities each
+- **Idle costs nothing.** A request-driven capability (an ability, an emote) sleeps until `RequestCapability` or a
+  press of its input; a state-driven one (a camera on a state tag) sleeps until that tag changes, deciding in the same
+  frame polling would; a polled one can check every N seconds. The plugin's benchmark runs 5000 actors with 20 capabilities each
   (`Capabilities.Perf`).
 - **Inspectable and tested.** `showdebug capabilities` draws an actor's capabilities on screen, a Gameplay Debugger
   category shows them for the selected actor, and `capabilities.Dump` prints the live schedule with blockers; tests tick the system with
@@ -309,6 +310,7 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.6, 2026-12-29 | the same checks: 132 of 132 tests on 5.9.0 and 130 of 130 on 5.8.4 (the plugin's 122 with nine new `Capabilities.Core.Wake` tests, the sample's 8), `BuildPlugin -StrictIncludes` on 5.9.0 for the plugin and the sample, the tour headless on each engine; `Capabilities.Perf` within noise of 0.6.5 ([proof](docs/proofs/2026-12-29-linux-0.6.6/README.md)). Play in the editor was not used |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.5, 2026-12-29 | `check_plugin.py` now builds the samples too: 121 of 121 tests on each engine (the plugin's 113 and the sample's 8; 123 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0 for the plugin and the sample; the sample's tour, 17 of 17 checks, in a headless game on each engine and on screen on 5.9.0 ([proof](docs/proofs/2026-12-29-linux-0.6.5/README.md)). Play in the editor was not used |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.4, 2026-12-29 | the same checks: 113 of 113 plugin tests on each engine (115 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` faster than 0.6.1 on every row, the 0.6.2 regression found and fixed ([proof](docs/proofs/2026-12-29-linux-0.6.4/README.md)) |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.3, 2026-12-29 | the same checks: 111 of 111 plugin tests on each engine (113 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` unchanged against 0.6.2; `showdebug capabilities` seen in a game frame ([proof](docs/proofs/2026-12-29-linux-0.6.3/README.md)). The Gameplay Debugger category was not seen on screen |
@@ -316,7 +318,7 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0 to 0.6.5, Mac | | not built |
+| Win64 for 0.6.0 to 0.6.6, Mac | | not built |
 
 ## Test
 

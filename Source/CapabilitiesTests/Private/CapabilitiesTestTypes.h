@@ -80,12 +80,34 @@ public:
 	UBaseCapability* RequestOnTick = nullptr;
 	/** TickActive ticks the system again (re-entrant tick, must be refused). */
 	bool bTickSystemOnTick = false;
+	/** Activates while this input is held (IsActioning) and ends when it is not (0.6.6 wake specs). */
+	FGameplayTag HeldInputTag;
+	/** Runs in TickActive: a scripted event in the middle of a capability frame. */
+	TFunction<void()> TickHook;
+	/** Frame serials of every activation and deactivation (0.6.6 wake specs compare polled and sleeping twins). */
+	TArray<uint64> ActivationSerials;
+	TArray<uint64> DeactivationSerials;
+	/** WasActivationRequestedThisFrame as ShouldActivate saw it the last time it ran. */
+	mutable bool bLastAskWasRequest = false;
 
 	mutable int32 ShouldActivateCalls = 0;
 	/** bUseRequest: seconds the capability stays active (default: until removed). */
 	float RequestHold = 1.0e9f;
 	void SetDeactivateWhenBlocked(bool bValue) { bDeactivateWhenBlocked = bValue; }
 	void SetRequestOnly(bool bValue) { bActivatesOnRequestOnly = bValue; }
+	void SetSleepsUntilWokenFlag(bool bValue) { bSleepsUntilWoken = bValue; }
+	void AddWakeTag(FGameplayTag Tag) { WakeTagsForTest.AddTag(Tag); OnWakeSourcesChanged(); }
+	void AddWakeInputTag(FGameplayTag Tag) { WakeInputTagsForTest.AddTag(Tag); OnWakeSourcesChanged(); }
+	FGameplayTagContainer WakeTagsForTest;
+	FGameplayTagContainer WakeInputTagsForTest;
+	virtual void GetWakeTags(FGameplayTagContainer& OutTags) const override { OutTags.AppendTags(WakeTagsForTest); }
+	virtual void GetWakeInputTags(FGameplayTagContainer& OutTags) const override { OutTags.AppendTags(WakeInputTagsForTest); }
+	uint64 FrameSerialNow() const
+	{
+		const UWorld* World = GetWorld();
+		const UCapabilitySystem* System = World ? World->GetSubsystem<UCapabilitySystem>() : nullptr;
+		return System ? System->GetFrameSerial() : 0;
+	}
 	void SetPollInterval(float Seconds) { InactivePollInterval = Seconds; }
 	void SetNetMode(ECapabilityNetMode Mode) { NetMode = Mode; }
 	void SetAllowEventsWhileInactive(bool bValue) { bAllowEventsWhileInactive = bValue; }
@@ -117,6 +139,11 @@ protected:
 	virtual bool ShouldActivate() const override
 	{
 		++ShouldActivateCalls;
+		bLastAskWasRequest = WasActivationRequestedThisFrame();
+		if (HeldInputTag.IsValid())
+		{
+			return GetCapabilityInput() && GetCapabilityInput()->IsActioning(HeldInputTag);
+		}
 		if (ConsumeInputTag.IsValid())
 		{
 			return GetCapabilityInput() && GetCapabilityInput()->WasActionStarted(ConsumeInputTag);
@@ -125,6 +152,10 @@ protected:
 	}
 	virtual bool ShouldDeactivate() const override
 	{
+		if (HeldInputTag.IsValid())
+		{
+			return bOneShot || !GetCapabilityInput() || !GetCapabilityInput()->IsActioning(HeldInputTag);
+		}
 		return bOneShot || (bUseRequest ? GetActiveDuration() >= RequestHold : !bWant);
 	}
 	virtual void PreActivation(FCapabilityActivationParams& Params) const override
@@ -145,6 +176,7 @@ protected:
 	virtual void OnActivated() override
 	{
 		++Activations;
+		ActivationSerials.Add(FrameSerialNow());
 		if (const FCapTestPayload* Data = GetActivationParams().Payload.GetPtr<FCapTestPayload>())
 		{
 			ReceivedPayload = Data->Value;
@@ -182,6 +214,7 @@ protected:
 	virtual void OnDeactivated() override
 	{
 		++Deactivations;
+		DeactivationSerials.Add(FrameSerialNow());
 		if (BlockTagWhenActive.IsValid() && !bLeakBlock && GetCapabilityComponent())
 		{
 			GetCapabilityComponent()->UnblockCapabilities(BlockTagWhenActive, this);
@@ -194,6 +227,10 @@ protected:
 	virtual void TickActive(float DeltaTime) override
 	{
 		++Ticks;
+		if (TickHook)
+		{
+			TickHook();
+		}
 		if (RequestOnTick)
 		{
 			RequestOnTick->RequestActivation();
@@ -231,6 +268,8 @@ UCLASS(HideDropdown) class UCapProbeA : public UCapProbe { GENERATED_BODY() };
 UCLASS(HideDropdown) class UCapProbeB : public UCapProbe { GENERATED_BODY() };
 UCLASS(HideDropdown) class UCapProbeC : public UCapProbe { GENERATED_BODY() };
 UCLASS(HideDropdown) class UCapProbeD : public UCapProbe { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapProbeE : public UCapProbe { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapProbeF : public UCapProbe { GENERATED_BODY() };
 
 /** Crumb capabilities from their constructor: for DefaultCapabilities (created in BeginPlay) and runtime grants. */
 UCLASS(HideDropdown) class UCapProbeCrumbA : public UCapProbe { GENERATED_BODY() public: UCapProbeCrumbA() { NetMode = ECapabilityNetMode::Crumb; } };

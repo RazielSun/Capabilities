@@ -51,6 +51,8 @@ struct FCapabilityScheduleBlock
 	/** Parallel to Slots: 0 = sleeping or hole (skipped without touching the capability object). */
 	TArray<uint8> Awake;
 	int32 Holes = 0;
+	/** Index of this block in the system's BlockOrder (the schedule position used by same-frame requests). */
+	int32 OrderPosition = 0;
 };
 
 /** The parts of one schedule frame, in the order they run (FCapabilityScheduleStats::LastSectionMs). */
@@ -119,7 +121,15 @@ public:
 	int32 GetNumScheduled() const { return NumScheduled; }
 	int32 GetNumPendingAdds() const { return PendingAdds.Num(); }
 	uint64 GetFrameSerial() const { return FrameSerial; }
+	/** The next capability frame: what an input edge recorded now is stamped with (UCapabilityInputComponent). */
 	uint64 GetRequestTargetSerial() const { return FrameSerial + 1; }
+	/**
+	 * The soonest capability frame in which this capability's slot runs: this frame while the frame is open and its slot
+	 * comes later in the schedule (a request or wake from a capability earlier in the schedule, or from anything that runs
+	 * between the phases), otherwise the next one (its slot ran or is running, the frame is over, or it is not scheduled
+	 * yet). RequestActivation and Wake target it (0.6.6).
+	 */
+	uint64 GetSoonestSerialFor(const UBaseCapability* Capability) const;
 	bool UsesPhaseTicks() const;
 	const FCapabilityScheduleStats& GetStats() const { return Stats; }
 	const TSet<TObjectPtr<UCapabilityComponent>>& GetNetComponents() const { return NetComponents; }
@@ -192,6 +202,12 @@ private:
 
 	uint64 FrameSerial = 0;
 	uint64 NextRegisterOrder = 0;
+	/**
+	 * Where this frame's slot loop is: the BlockOrder position of the block running or last run and the slot index in it
+	 * (-1 before its first slot, MAX_int32 once it is done). MAX_int32 / MAX_int32 between frames. GetSoonestSerialFor.
+	 */
+	int32 CursorBlock = MAX_int32;
+	int32 CursorSlot = MAX_int32;
 	bool bTickingCapabilities = false;
 	/** Set for a whole TickPhase (pruning, slots, net callbacks): the re-entry guard. */
 	bool bInTickPhase = false;

@@ -413,6 +413,10 @@ int32 UCapabilitySystem::FindOrAddBlock(uint8 Group, int32 Order)
 		++Position;
 	}
 	BlockOrder.Insert(BlockIndex, Position);
+	for (int32 Index = Position; Index < BlockOrder.Num(); ++Index)
+	{
+		Blocks[BlockOrder[Index]].OrderPosition = Index;
+	}
 	bRangesDirty = true;
 	return BlockIndex;
 }
@@ -482,6 +486,19 @@ void UCapabilitySystem::SetScheduleSlotAwake(UBaseCapability* Capability, bool b
 	}
 }
 
+uint64 UCapabilitySystem::GetSoonestSerialFor(const UBaseCapability* Capability) const
+{
+	if (Capability && Capability->bScheduled && Blocks.IsValidIndex(Capability->ScheduleBlock))
+	{
+		const int32 Position = Blocks[Capability->ScheduleBlock].OrderPosition;
+		if (Position > CursorBlock || (Position == CursorBlock && Capability->ScheduleIndex > CursorSlot))
+		{
+			return FrameSerial; // its slot is still ahead in this frame
+		}
+	}
+	return FrameSerial + 1;
+}
+
 int32 UCapabilitySystem::CountAwake() const
 {
 	int32 Count = 0;
@@ -541,6 +558,8 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 		FlushPendingMutations();
 		MarkSection(ECapabilityScheduleSection::Mutations);
 		++FrameSerial;
+		CursorBlock = -1; // the frame is open and no slot has run: every scheduled capability is still ahead
+		CursorSlot = MAX_int32;
 		ScheduleTime += DeltaTime;
 		NetPreFrame();
 		MarkSection(ECapabilityScheduleSection::NetPre);
@@ -566,8 +585,11 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 	{
 		const FCapabilityScheduleBlock& Block = Blocks[BlockOrder[OrderIndex]];
 		const int32 End = Block.Slots.Num();
+		// Read live: a wake earlier in this pass flips a later slot, which then runs in this frame.
 		const uint8* AwakeSlots = Block.Awake.GetData();
 		const TObjectPtr<UBaseCapability>* Slots = Block.Slots.GetData();
+		CursorBlock = OrderIndex;
+		CursorSlot = -1;
 		for (int32 Index = 0; Index < End; ++Index)
 		{
 			if (!AwakeSlots[Index])
@@ -577,6 +599,7 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 			UBaseCapability* Capability = Slots[Index];
 			if (IsLive(Capability) && !Capability->bPendingRemoval)
 			{
+				CursorSlot = Index;
 #if CPUPROFILERTRACE_ENABLED
 				if (CapabilitySystemCVars::bProfileScopes)
 				{
@@ -590,6 +613,9 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 		}
 	}
 	bTickingCapabilities = false;
+	// The whole phase has run: a request from between the phases reaches only the later phases' slots this frame.
+	CursorBlock = BlockEnd - 1;
+	CursorSlot = MAX_int32;
 	MarkSection(static_cast<ECapabilityScheduleSection>(static_cast<int32>(ECapabilityScheduleSection::SlotsPrePhysics) + PhaseIndex));
 
 	if (Phase == ECapabilityPhase::LateUpdate)
@@ -601,6 +627,7 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 			RefreshPrerequisites();
 		}
 		MarkSection(ECapabilityScheduleSection::Prerequisites);
+		CursorBlock = MAX_int32; // the frame is over: everything targets the next one
 	}
 
 	FrameAccumMs += FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - PhaseStart);

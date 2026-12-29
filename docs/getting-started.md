@@ -148,6 +148,29 @@ for one key: the first that wants it calls `ConsumeAction(Tag, this)` and later 
 menu gates input with `SetInputFilter`. You still add the input mapping context yourself, as in any Enhanced Input
 project.
 
+**Sleeping on input** (0.6.6). A capability that starts only on a press (a toggle, a melee swing) need not be polled
+every frame: make it request-only and name the input it wakes on. It then decides only in the press's frame, exactly
+when `WasActionStarted` would have been true for a polled one:
+
+```cpp
+UMyEmoteCapability::UMyEmoteCapability()
+{
+	bActivatesOnRequestOnly = true;
+}
+
+// ShouldActivate: GetCapabilityInput()->WasActionStarted(TAG_Input_Emote)
+void UMyEmoteCapability::GetWakeInputTags(FGameplayTagContainer& OutInputTags) const
+{
+	OutInputTags.AddTag(TAG_Input_Emote);
+}
+```
+
+A press while it is blocked expires, and holding the button through the end of the block does not start it (held input
+is no edge). A capability that should start on held input as soon as nothing blocks it keeps polling, or uses
+`bSleepsUntilWoken`, which keeps polling while blocked. A state-driven capability (a camera while a state tag is
+published) uses `bSleepsUntilWoken` and `GetWakeTags` (its requirement tags wake it on their own); anything else that
+changes its verdict calls `Wake()`. The contract's *Sleeping* section has the frame rules.
+
 ## 4. Tuning in Blueprint
 
 Behaviour stays in C++; numbers can live in Blueprint. Instead of `AddDefaultCapability`, create an instance in the

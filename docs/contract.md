@@ -65,8 +65,12 @@ authoring contract.
 A one-shot does its work in `OnActivated()` and returns true from `ShouldDeactivate()`: it deactivates in the same
 frame and never receives `TickActive()`.
 
-`RequestActivation()` is a one-frame pulse aimed at the next capability frame. It is ignored while the capability is
-active or pending removal, and it expires if a blocker prevents the activation: a blocked request never fires late.
+`RequestActivation()` is a one-frame pulse aimed at the soonest capability frame in which the capability's slot has not
+run yet (0.6.6, `UCapabilitySystem::GetSoonestSerialFor`): made by a capability earlier in the schedule, or by anything
+running between the phases, it is served in the same frame; made after the slot ran (or between frames, or before the
+capability's first slot) it targets the next frame. Before 0.6.6 every request targeted the next frame. It is ignored
+while the capability is active or pending removal, and it expires if a blocker or unmet requirements prevent the
+activation: a blocked request never fires late.
 `UCapabilityComponent::RequestCapability(Class)` finds an existing exact class and forwards the pulse; it returns
 `false` for a missing class and never adds one.
 
@@ -75,9 +79,36 @@ the object.
 
 - `bActivatesOnRequestOnly` (abilities, actions, emotes): while inactive the capability sleeps until
   `RequestActivation()` wakes it, and `ShouldActivate` runs only in the frame the request targets.
-- `InactivePollInterval`: an inactive capability evaluates `ShouldActivate` only every N seconds; requests still apply
-  at once.
+- `bSleepsUntilWoken` (0.6.6; state that changes on known events: cameras on a state tag, a capability woken by its
+  data): while inactive the capability polls as usual in every slot it is awake for and falls asleep after a slot in
+  which it was asked (blockers, requirements, `ShouldActivate`) and did not activate, unless a blocker of someone else
+  holds it: then it keeps polling, so a released block is seen in the slot polling would see it. It wakes on its wake
+  sources (below), `RequestActivation()` and `Wake()`. Exactly like polling when `ShouldActivate` reads nothing but its
+  wake sources and what `Initialize` fixed. `bActivatesOnRequestOnly` wins when both are set.
+- `InactivePollInterval`: an inactive capability evaluates `ShouldActivate` only every N seconds; requests and wakes
+  still apply at once.
 - `GetDeactiveDuration()` keeps counting while a capability sleeps. `IsSleeping()` and the debug dump show the state.
+
+**Wake sources** (0.6.6). A wake makes the capability decide in its soonest slot: this frame if its slot is still ahead,
+else the next one, which is the frame a polled capability sees the change in.
+
+| Source | Wakes on | For a request-only capability |
+|---|---|---|
+| `GetWakeTags()` (virtual) | a published tag of its own component starting or stopping (first claim, last release; a published child of a listed tag counts) | one decision frame: an edge, not a level |
+| requirement tags (`ActivationRequiredTags`, `ActivationBlockedTags`, the tags of `ActivationQuery`) | the same edges, **only with `bSleepsUntilWoken`** | never (0.6.2 rule: a later publication does not wake a request) |
+| `GetWakeInputTags()` (virtual) | a Started edge recorded for the input tag (`RecordStarted`, exact tag), in the frame the edge is stamped for (the frame `WasActionStarted` reports it), also while the capability is active | the decision frame of that edge |
+| `Wake()` (public) | a call: state outside the declared sources (an attribute, a flag of another component) | one decision frame |
+
+A wake is not a request: `WasActivationRequestedThisFrame()` stays false, and a request-only capability decides in that
+frame only. **Held input is no edge**: a request-only capability blocked (or unmet) when its button is pressed does not
+start when the block goes while the button is still held; it needs the next press or a request. A capability that must
+resume a held input polls, or sets `bSleepsUntilWoken` (blocked, it keeps polling). A component with no wake sources
+pays one flag test per tag edge and per input edge; the schedule pays nothing for any of it.
+
+**Runtime switches** (0.6.6). Both flags are read in every slot of the capability. `SetActivatesOnRequestOnly(bool)` and
+`SetSleepsUntilWoken(bool)` change them at any time, also from inside a frame: switched on, the capability sleeps after
+its next slot with nothing due; switched off, it is woken and polls from its soonest slot (the same frame when that slot
+is still ahead). The sources are virtual getters the component asks when it builds its wake index (after `Initialize` and every composition change), so they cost no memory per capability; code whose answer changes later calls `OnWakeSourcesChanged()`.
 
 ## Scheduling
 
@@ -187,8 +218,9 @@ changes composition: a request for a missing class warns and does nothing.
   No Blueprint adds, casts or calls a capability-specific function.
 - `FCapabilityInputStateBinding` (`Action`, `InputTag`): the action feeds `UCapabilityInputComponent` under a semantic
   gameplay tag. Capabilities poll `WasActionStarted`, `WasActionStopped`, `IsActioning`, `GetAxis1D/2D/3D` and
-  `ConsumeAction`. Started/stopped edges use the capability-frame serial of activation requests; held state and values
-  persist until replaced or reset. `ConsumeAction` hides one frame's Started edge from later capabilities, so several
+  `ConsumeAction`. Started/stopped edges are stamped for the next capability frame (`GetRequestTargetSerial()`), wherever
+  they are recorded; held state and values persist until replaced or reset. A Started edge also wakes the capabilities
+  whose `GetWakeInputTags` lists its tag for that frame (see *Sleeping*). `ConsumeAction` hides one frame's Started edge from later capabilities, so several
   contextual mechanics can compete for one action.
 - Same-frame values: after updating the snapshot, the input callback calls `UCapabilityComponent::RouteInput`, which
   forwards the value to `HandleInput` of every composed capability whose tags are not blocked. The PrePhysics phase may

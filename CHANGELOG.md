@@ -2,6 +2,46 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.6 — 2026-12-29
+
+Sleep instead of polling: wake sources, same-frame requests and runtime sleep switches. A capability that declares none
+of them behaves as in 0.6.5, except for the request timing below. Hosts rebuild (the object layout changed).
+
+### Core
+- **Behaviour change: same-frame requests.** `RequestActivation()` targets the soonest frame in which the capability's
+  slot has not run (`UCapabilitySystem::GetSoonestSerialFor`): a request from a capability earlier in the schedule, or
+  from anything that runs between the phases, is served in that frame; after the slot ran, between frames or before the
+  first slot it targets the next frame, as before. 0.6.5 aimed every request at the next frame (the roadmap's "request
+  latency independent of tick order"). Blocked or unmet requests still expire. Input edges keep their next-frame stamp
+  (`GetRequestTargetSerial()`).
+- `bSleepsUntilWoken`: an inactive capability polls in every slot it is awake for and falls asleep after an unblocked
+  poll that did not activate it (blocked by someone else, it keeps polling). It wakes on its wake sources, its
+  requirement tags (`ActivationRequiredTags`, `ActivationBlockedTags`, the tags of `ActivationQuery`), requests and
+  `Wake()`, in its soonest slot: the frame a polled capability sees the change in.
+- Wake sources, virtual so they cost no memory per capability: `GetWakeTags` (edges of published tags of the component;
+  a published child counts) and `GetWakeInputTags` (Started edges recorded through `UCapabilityInputComponent`, for the
+  frame the edge is stamped for, also while the capability is active). For a request-only capability a wake is one
+  decision frame, not a request (`WasActivationRequestedThisFrame` stays false); requirement tags wake only
+  `bSleepsUntilWoken` capabilities (no change for request-only ones). `OnWakeSourcesChanged()` after a runtime change.
+- `Wake()` is public: decide in the soonest slot (also a request-only capability, once).
+- `SetActivatesOnRequestOnly(bool)` and `SetSleepsUntilWoken(bool)`: supported runtime switches, read in every slot;
+  switched off, the capability is woken and polls from its soonest slot.
+- The component keeps a wake index (rebuilt on composition changes); a component without wake sources pays one flag
+  test per tag or input edge, and the schedule pays nothing.
+
+### Tests
+- `Capabilities.Core.Wake.*` (9): input edges between and inside frames equal polling, an edge while active, tag edges
+  before and after the slot, same-frame requests (before the slot, after it, between phases, blocked, unmet), held
+  input across a block (request-only does not resume, `bSleepsUntilWoken` does, as polled), the runtime switches and
+  `Wake`, what wakes a sleeper, removal and runtime adds, and a 1200-frame soak comparing polled and sleeping twins under
+  scripted tags, blocks, presses and releases.
+- `Core.RequestPulse.PendingRequestKeepsItsFrame` now requests from after the ability's slot (from before it the request
+  is served in the same frame).
+
+### Docs
+- contract.md *Lifecycle* (requests, sleeping, wake sources, runtime switches) and *Input*; getting started section 3;
+  roadmap (request latency done).
+
 ## 0.6.5 — 2026-12-29
 
 A sample (phase 4 of the plan). Nothing changes in the plugin's modules; hosts need not rebuild.

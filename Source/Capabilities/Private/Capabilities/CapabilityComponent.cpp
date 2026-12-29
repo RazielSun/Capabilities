@@ -318,6 +318,7 @@ void UCapabilityComponent::RemoveCapability(UBaseCapability* Capability)
 	}
 
 	Capability->bPendingRemoval = true;
+	bWakeIndexDirty = true; // before its claims are released: their edges must not reach it through a stale index
 	if (CapabilitySystem)
 	{
 		CapabilitySystem->UnregisterCapability(Capability);
@@ -383,6 +384,8 @@ bool UCapabilityComponent::IsCapabilityActive(TSubclassOf<UBaseCapability> Capab
 
 void UCapabilityComponent::BroadcastActiveTagChanged(FGameplayTag Tag, bool bActive)
 {
+	// Wakes first: they run no user code, so the index cannot change under them (listeners may change the composition).
+	WakeOnTagEdge(Tag);
 	OnActiveTagChanged.Broadcast(Tag, bActive);
 	if (OnActiveTagChangedBP.IsBound())
 	{
@@ -465,6 +468,7 @@ UBaseCapability* UCapabilityComponent::AcceptCapability(UBaseCapability* Candida
 	}
 	Capabilities.Add(Candidate);
 	Candidate->Initialize(GetOwner(), this);
+	bWakeIndexDirty = true;
 	return Candidate;
 }
 
@@ -576,7 +580,85 @@ void UCapabilityComponent::WakeAllCapabilities()
 	{
 		if (Capability)
 		{
-			Capability->Wake();
+			Capability->WakeSlot(); // no decision of its own: each re-evaluates where it decides
+		}
+	}
+}
+
+void UCapabilityComponent::RebuildWakeIndex()
+{
+	bWakeIndexDirty = false;
+	TagWakes.Reset();
+	InputWakes.Reset();
+	for (UBaseCapability* Capability : Capabilities)
+	{
+		if (!Capability || Capability->bPendingRemoval)
+		{
+			continue;
+		}
+		auto AddTags = [Capability](TArray<FWakeEntry>& Into, TConstArrayView<FGameplayTag> Tags)
+		{
+			for (const FGameplayTag& Tag : Tags)
+			{
+				if (Tag.IsValid())
+				{
+					Into.Add({Tag, Capability});
+				}
+			}
+		};
+		FGameplayTagContainer Declared;
+		Capability->GetWakeTags(Declared);
+		AddTags(TagWakes, Declared.GetGameplayTagArray());
+		Declared.Reset();
+		Capability->GetWakeInputTags(Declared);
+		AddTags(InputWakes, Declared.GetGameplayTagArray());
+		if (Capability->bSleepsUntilWoken)
+		{
+			// Its requirements are part of what it decides on: an edge of any of their tags can change the verdict.
+			AddTags(TagWakes, Capability->ActivationRequiredTags.GetGameplayTagArray());
+			AddTags(TagWakes, Capability->ActivationBlockedTags.GetGameplayTagArray());
+			AddTags(TagWakes, Capability->ActivationQuery.GetGameplayTagArray());
+		}
+	}
+	bHasTagWakes = !TagWakes.IsEmpty();
+	bHasInputWakes = !InputWakes.IsEmpty();
+}
+
+void UCapabilityComponent::WakeOnTagEdge(FGameplayTag Tag)
+{
+	if (bWakeIndexDirty)
+	{
+		RebuildWakeIndex();
+	}
+	if (!bHasTagWakes || bEndingPlay)
+	{
+		return;
+	}
+	for (const FWakeEntry& Entry : TagWakes)
+	{
+		// A published child satisfies a parent (requirements match the same way); a parent says nothing of a child.
+		if (Tag.MatchesTag(Entry.Tag) && !Entry.Capability->bPendingRemoval)
+		{
+			Entry.Capability->WakeToDecide(CapabilitySystem ? CapabilitySystem->GetSoonestSerialFor(Entry.Capability) : 0);
+		}
+	}
+}
+
+void UCapabilityComponent::WakeOnInputEdge(FGameplayTag InputTag, uint64 EdgeSerial)
+{
+	if (bWakeIndexDirty)
+	{
+		RebuildWakeIndex();
+	}
+	if (!bHasInputWakes || bEndingPlay)
+	{
+		return;
+	}
+	for (const FWakeEntry& Entry : InputWakes)
+	{
+		if (Entry.Tag == InputTag && !Entry.Capability->bPendingRemoval)
+		{
+			Entry.Capability->WakeToDecide(EdgeSerial); // the frame WasActionStarted reports the edge
 		}
 	}
 }

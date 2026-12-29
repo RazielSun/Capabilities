@@ -50,9 +50,45 @@ public:
 	float GetActiveDuration() const { return ActiveDuration; }
 	/** Time since deactivation (dilated by the owner's CustomTimeDilation); also advances while the capability sleeps. */
 	float GetDeactiveDuration() const;
-	/** Skipped by the schedule until something wakes it (see bActivatesOnRequestOnly). */
+	/** Skipped by the schedule until something wakes it (see bActivatesOnRequestOnly and bSleepsUntilWoken). */
 	bool IsSleeping() const { return bSleeping; }
 	bool ActivatesOnRequestOnly() const { return bActivatesOnRequestOnly; }
+	bool SleepsUntilWoken() const { return bSleepsUntilWoken; }
+	/**
+	 * Runtime switch of bActivatesOnRequestOnly, which the capability's slot reads every frame. On: from its next slot it
+	 * decides only in a request's frame and sleeps when none is due. Off: it is woken (Wake) and polls from its soonest slot.
+	 */
+	void SetActivatesOnRequestOnly(bool bRequestOnly);
+	/**
+	 * Runtime switch of bSleepsUntilWoken, read the same way. On: it sleeps after its next unblocked poll that does not
+	 * activate it. Off: it is woken and polls every frame again.
+	 */
+	void SetSleepsUntilWoken(bool bSleeps);
+	/**
+	 * Puts the capability back on the schedule to decide in its soonest slot (this frame if its slot has not run yet, else
+	 * the next one), as a capability that never sleeps would: ShouldActivate runs there, also for a request-only capability.
+	 * It is not a request (WasActivationRequestedThisFrame stays false), and an active or awake capability is not changed
+	 * except that it will not fall asleep before that slot. For state outside the declared wake sources: an attribute, a
+	 * flag of another component, a timer.
+	 */
+	void Wake();
+	/**
+	 * Wake sources (0.6.6): published tags of this capability's component whose edges (the first claim, the last release;
+	 * a published child of a listed tag counts) make it decide in its soonest slot, the frame a polled capability would
+	 * see the change. For a request-only capability that is one decision frame (an edge, not a level: a tag still
+	 * published when it next becomes inactive is not looked at again); for bSleepsUntilWoken the capability then polls
+	 * until it falls asleep again. Asked when the component builds its wake index (after Initialize, after every
+	 * composition change and after OnWakeSourcesChanged); a virtual, so declaring sources costs no memory per instance.
+	 */
+	virtual void GetWakeTags(FGameplayTagContainer& OutTags) const {}
+	/**
+	 * Wake sources (0.6.6): input tags whose Started edge (UCapabilityInputComponent::RecordStarted, exact tag) makes the
+	 * capability decide in the frame the edge is stamped for, the frame WasActionStarted reports it, as polling would;
+	 * also while it is active, for a capability that ends before that frame. Not a request (WasActivationRequestedThisFrame
+	 * stays false). Held input is no edge: a request-only capability blocked at the press does not start when the block
+	 * goes while the button is still held (use bSleepsUntilWoken, which keeps polling while blocked, or poll).
+	 */
+	virtual void GetWakeInputTags(FGameplayTagContainer& OutInputTags) const {}
 	ECapabilityTickGroup GetTickGroup() const { return TickGroup; }
 	int32 GetTickGroupOrder() const { return TickGroupOrder; }
 	uint64 GetRegisterOrder() const { return RegisterOrder; }
@@ -102,6 +138,8 @@ protected:
 	 * ActivationBlockedTags or ActivationQuery at runtime (it also drops the cached verdict).
 	 */
 	void OnActivationRequirementsChanged();
+	/** Call after what GetWakeTags or GetWakeInputTags return changed: the component rebuilds its wake index. */
+	void OnWakeSourcesChanged();
 	/** Runs on every side that sees the activation; read GetActivationParams() for the control side's payload. */
 	virtual void OnActivated();
 	virtual void TickActive(float DeltaTime);
@@ -176,6 +214,19 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
 	bool bDeactivateWhenRequirementsLost = false;
 
+	/**
+	 * While inactive, the capability sleeps between the events that can change its ShouldActivate verdict and polls as
+	 * usual in every slot it is awake for (0.6.6). It falls asleep after a slot in which it was asked (blockers,
+	 * requirements, ShouldActivate) and did not activate, unless a blocker of someone else holds it (then it keeps polling,
+	 * so a released block is seen in the same slot polling would see it). It wakes on an edge of GetWakeTags or of its
+	 * requirement tags (ActivationRequiredTags, ActivationBlockedTags, the tags of ActivationQuery), on a Started edge of
+	 * GetWakeInputTags, on RequestActivation and on Wake(); a wake lands in the soonest slot, the frame a polled capability
+	 * would see the change. Exactly like polling only when ShouldActivate reads nothing else; bActivatesOnRequestOnly wins
+	 * when both are set.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Sleep")
+	bool bSleepsUntilWoken = false;
+
 private:
 	bool bActive = false;
 	bool bPendingRemoval = false;
@@ -243,10 +294,15 @@ private:
 	/** Control side: the server refused this activation; deactivate locally without a crumb. */
 	void ApplyRejectedActivation();
 	UCapabilitySystem* GetSystem() const;
-	/** Inactive and nothing to decide here this frame: leave the schedule until woken. */
-	void MaybeSleep(EDecision Decision);
+	/** Inactive and nothing to decide here this frame: leave the schedule until woken (bPolled: it was asked this frame). */
+	void MaybeSleep(EDecision Decision, bool bPolled);
 	void Sleep();
-	void Wake();
+	/** Back on the schedule, nothing more (activation, requests, control changes): the slot's awake flag. */
+	void WakeSlot();
+	/** A wake source: decide in the slot of frame Serial (and stay awake until then), then wake the slot. */
+	void WakeToDecide(uint64 Serial);
+	/** A request, a decision frame or a wake is due in a later frame than FrameSerial. */
+	bool HasPendingDecision(uint64 FrameSerial) const;
 	/** Blocker verdict against the owning component's claims (own claims ignored), cached per claims generation. */
 	bool IsBlockedByClaims(const FCapabilityTagClaims& Claims) const;
 	/** CapabilityTags with all their parents (rebuilt when the tag count changes). */
@@ -270,6 +326,8 @@ private:
 	int32 ScheduleBlock = INDEX_NONE;
 	int32 ScheduleIndex = INDEX_NONE;
 	double SleepStartTime = 0.0;
+	/** The latest frame a wake source asked this capability to decide in (0.6.6; see Wake and GetWakeInputTags). */
+	uint64 DecideSerial = 0;
 
 	/** CapabilityTags with all their parents (the blocker matcher's input, rebuilt when the tag count changes). */
 	mutable TArray<FGameplayTag, TInlineAllocator<8>> ExpandedTags;

@@ -202,13 +202,15 @@ bool FCapTestsMutationOwnerDestroyTest::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCapTestsRequestPulseInFrameTest, "Capabilities.Core.RequestPulse.PendingRequestKeepsItsFrame", CapTests::Flags)
 bool FCapTestsRequestPulseInFrameTest::RunTest(const FString&)
 {
-	// A request for this frame must survive a second request made inside the frame (which targets the next
-	// one). With one slot the second overwrote the first and the capability fired a frame late.
+	// A request for this frame must survive a second request made inside the frame for the next one. With one slot the
+	// second overwrote the first and the capability fired a frame late. Since 0.6.6 only a request made after the
+	// ability's slot targets the next frame (one made before it is served in the same frame:
+	// Capabilities.Core.Wake.SameFrameRequest), so the requester ticks after the ability.
 	FTestWorld W;
 	ACapTestActor* Actor = W.Begin();
 	UCapProbeA* Requester = Add<UCapProbeA>(Actor);
 	UCapProbeB* Ability = Add<UCapProbeB>(Actor);
-	Requester->Configure(ECapabilityTickGroup::Input, 0, {});
+	Requester->Configure(ECapabilityTickGroup::AfterGameplay, 0, {});
 	Ability->Configure(ECapabilityTickGroup::Gameplay, 0, {});
 	Ability->bUseRequest = true;
 	Ability->RequestHold = 0.0f; // one frame per request: activates and deactivates in the same update
@@ -216,7 +218,7 @@ bool FCapTestsRequestPulseInFrameTest::RunTest(const FString&)
 	W.Tick();
 	Requester->bWant = true;
 	Requester->RequestOnTick = Ability;
-	Ability->RequestActivation(); // due next frame; the Input group asks again inside that frame
+	Ability->RequestActivation(); // due next frame; the AfterGameplay group asks again inside that frame
 	W.Tick();
 	TestEqual(TEXT("activates in the frame it was requested for"), Ability->Activations, 1);
 	Requester->RequestOnTick = nullptr;

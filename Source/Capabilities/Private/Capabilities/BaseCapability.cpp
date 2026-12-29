@@ -38,6 +38,15 @@ void UBaseCapability::OnActivationRequirementsChanged()
 {
 	bHasRequirements = HasActivationRequirements();
 	RequirementsCacheGeneration = 0;
+	OnWakeSourcesChanged(); // a sleeper's requirement tags are wake sources
+}
+
+void UBaseCapability::OnWakeSourcesChanged()
+{
+	if (CapabilityComp)
+	{
+		CapabilityComp->bWakeIndexDirty = true;
+	}
 }
 
 void UBaseCapability::Shutdown()
@@ -106,7 +115,8 @@ void UBaseCapability::RequestActivation()
 	{
 		// Two slots: a request still due this frame or later keeps its frame, and a request for a later frame waits
 		// beside it. One slot let a next-frame request overwrite a pending current one and starve it.
-		const uint64 Target = System->GetRequestTargetSerial();
+		// The soonest frame whose slot is still ahead (0.6.6): a request made before the slot in this frame is served in it.
+		const uint64 Target = System->GetSoonestSerialFor(this);
 		if (RequestedSerial >= System->GetFrameSerial() && RequestedSerial != 0 && RequestedSerial != Target)
 		{
 			FollowingRequestSerial = Target;
@@ -116,7 +126,56 @@ void UBaseCapability::RequestActivation()
 			RequestedSerial = Target;
 		}
 	}
-	Wake();
+	WakeSlot();
+}
+
+void UBaseCapability::Wake()
+{
+	check(IsInGameThread());
+	if (bPendingRemoval || !CapabilityComp)
+	{
+		return;
+	}
+	const UCapabilitySystem* System = GetSystem();
+	WakeToDecide(System ? System->GetSoonestSerialFor(this) : 0);
+}
+
+void UBaseCapability::WakeToDecide(uint64 Serial)
+{
+	DecideSerial = FMath::Max(DecideSerial, Serial);
+	WakeSlot();
+}
+
+void UBaseCapability::SetActivatesOnRequestOnly(bool bRequestOnly)
+{
+	if (bActivatesOnRequestOnly == bRequestOnly)
+	{
+		return;
+	}
+	bActivatesOnRequestOnly = bRequestOnly;
+	if (!bRequestOnly)
+	{
+		Wake(); // polls from its soonest slot; turning it on needs nothing: the next slot reads the flag
+	}
+}
+
+void UBaseCapability::SetSleepsUntilWoken(bool bSleeps)
+{
+	if (bSleepsUntilWoken == bSleeps)
+	{
+		return;
+	}
+	bSleepsUntilWoken = bSleeps;
+	OnWakeSourcesChanged(); // its requirement tags join or leave the component's wake index
+	if (!bSleeps)
+	{
+		Wake();
+	}
+}
+
+bool UBaseCapability::HasPendingDecision(uint64 FrameSerial) const
+{
+	return FMath::Max3(RequestedSerial, FollowingRequestSerial, DecideSerial) > FrameSerial;
 }
 
 float UBaseCapability::GetDeactiveDuration() const
@@ -142,7 +201,7 @@ void UBaseCapability::Sleep()
 	System->SetScheduleSlotAwake(this, false);
 }
 
-void UBaseCapability::Wake()
+void UBaseCapability::WakeSlot()
 {
 	if (!bSleeping)
 	{
@@ -158,7 +217,7 @@ void UBaseCapability::Wake()
 	}
 }
 
-void UBaseCapability::MaybeSleep(EDecision Decision)
+void UBaseCapability::MaybeSleep(EDecision Decision, bool bPolled)
 {
 	switch (Decision)
 	{
@@ -168,12 +227,13 @@ void UBaseCapability::MaybeSleep(EDecision Decision)
 		Sleep();
 		return;
 	case EDecision::Decide:
-		if (bActivatesOnRequestOnly)
+		if (bActivatesOnRequestOnly || (bSleepsUntilWoken && bPolled && CapabilityComp->CanActivate(this)))
 		{
+			// A sleeper held by someone else's blocker keeps polling: it starts in the slot the release is seen, as polled.
 			const UCapabilitySystem* System = GetSystem();
-			if (!System || FMath::Max(RequestedSerial, FollowingRequestSerial) <= System->GetFrameSerial())
+			if (!System || !HasPendingDecision(System->GetFrameSerial()))
 			{
-				Sleep(); // no request pending for a later frame
+				Sleep(); // no request, decision frame or wake pending for a later frame
 			}
 		}
 		return;
@@ -220,7 +280,7 @@ bool UBaseCapability::IsBlockedNow() const { return IsBlockedByOthers(); }
 void UBaseCapability::ResetForNewPlay()
 {
 	// Per-play bookkeeping only: authored settings stay. Shutdown already left it inactive and detached.
-	RequestedSerial = FollowingRequestSerial = WakeSerial = 0;
+	RequestedSerial = FollowingRequestSerial = WakeSerial = DecideSerial = 0;
 	ActiveDuration = DeactiveDuration = PollCountdown = 0.0f;
 	bActive = bPendingRemoval = bSleeping = bScheduled = bQueuedForSchedule = false;
 	CachedSystem.Reset();
@@ -319,7 +379,7 @@ void UBaseCapability::SetCapabilityActive(bool bNewActive)
 	bActive = bNewActive;
 	if (bActive)
 	{
-		Wake(); // replayed activations, snapshots and decisions alike: an active capability always ticks
+		WakeSlot(); // replayed activations, snapshots and decisions alike: an active capability always ticks
 		ActiveDuration = 0.0f;
 		UE_VLOG(OwnerActor, LogCapabilities, Verbose, TEXT("Activated %s%s"), *GetClass()->GetName(), ActivationParams.bReplayed ? TEXT(" (replayed)") : TEXT(""));
 		OnActivated();
@@ -415,20 +475,22 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 		// Control or authority moved away from this machine: stop locally, nothing to sync.
 		if (bActive) DeactivationParams = FCapabilityDeactivationParams(); // never the previous deactivation's params
 		SetCapabilityActive(false);
-		MaybeSleep(Decision);
+		MaybeSleep(Decision, false);
 		return;
 	}
 
 	const float Dilated = DeltaTime * (OwnerActor ? OwnerActor->CustomTimeDilation : 1.0f);
+	bool bPoll = false;
 	// Test hook: crumb capabilities stop deciding so every process converges before the state dump.
 	if (Decision == EDecision::Decide && !(NetMode == ECapabilityNetMode::Crumb && CapabilityTestHooks::IsQuiescing()))
 	{
-		bool bPoll = !bActive;
-		if (bPoll && bActivatesOnRequestOnly && !WasActivationRequestedThisFrame())
+		bPoll = !bActive;
+		if (bPoll && bActivatesOnRequestOnly && !WasActivationRequestedThisFrame() && DecideSerial != FrameSerial)
 		{
-			bPoll = false; // woken for another reason (control change, offline, first frame): no request, no decision
+			// Woken for another reason (control change, offline, first frame): no request or wake source, no decision.
+			bPoll = false;
 		}
-		else if (bPoll && InactivePollInterval > 0.0f && !WasActivationRequestedThisFrame())
+		else if (bPoll && InactivePollInterval > 0.0f && !WasActivationRequestedThisFrame() && DecideSerial != FrameSerial)
 		{
 			PollCountdown -= Dilated;
 			bPoll = PollCountdown <= 0.0f;
@@ -472,8 +534,9 @@ void UBaseCapability::UpdateCapability(float DeltaTime, uint64 FrameSerial)
 	{
 		DeactiveDuration += Dilated;
 	}
-	if ((Decision != EDecision::Decide || bActivatesOnRequestOnly) && !bPendingRemoval && CapabilityComp && !CapabilityComp->IsEndingPlay())
+	if ((Decision != EDecision::Decide || bActivatesOnRequestOnly || bSleepsUntilWoken) && !bPendingRemoval && CapabilityComp
+		&& !CapabilityComp->IsEndingPlay())
 	{
-		MaybeSleep(Decision);
+		MaybeSleep(Decision, bPoll);
 	}
 }

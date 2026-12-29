@@ -18,7 +18,10 @@ Decided by the author on 2026-12-29, in this order:
 | 3 | 0.6.3 | A ready-made debug view: `showdebug capabilities` in the runtime module, a Gameplay Debugger category module; a Win64 record | Done in 0.6.3, except the Win64 record (open: needs the author's Windows machine) |
 | 4 | 0.6.5 | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Done in 0.6.5: [Samples/CapabilitiesDemo](../Samples/CapabilitiesDemo/README.md) |
 
-Deferred on purpose: a world tag index, the per-frame cost items below, request latency, an editor-time Blueprint
+After the plan, on the author's go-ahead of 2026-12-29 ("sleep instead of polling"): 0.6.6, wake sources and same-frame
+requests (Core rows below).
+
+Deferred on purpose: a world tag index, the per-frame cost items below, an editor-time Blueprint
 drift validator (the runtime warning and `FindDroppedNative` exist; a validator comes later), prediction, and all
 networking work (the author decided on 2026-12-29 not to invest in it now; its rows below stay as they are).
 
@@ -32,7 +35,8 @@ what moves a row up.
 |---|---|---|
 | Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | 0.6.4 made both sweeps cheaper (claims pruned by instigator, no object-array lookups) but kept two; `PHASES` lines of `Capabilities.Perf` show each section |
 | The 0.6.2 benchmark regression: `Capabilities.Perf` rows 5 to 40 % slower than 0.6.1 without any requirement declared | Done in 0.6.4 | the object layout, not the logic; every row is now at or below 0.6.1 ([0.6.4 proof](proofs/2026-12-29-linux-0.6.4/README.md)) |
-| Request latency independent of tick order | Known issue | how soon a request takes effect depends on where in the engine frame it is made |
+| Request latency independent of tick order | Done in 0.6.6 | a request is served in the soonest frame whose slot is still ahead of it (`GetSoonestSerialFor`); input edges keep their next-frame stamp |
+| Sleeping without polling: wake on input edges, on tag edges, on `Wake()`, and runtime sleep switches | Done in 0.6.6 | `GetWakeInputTags`, `GetWakeTags`, `bSleepsUntilWoken`, `SetActivatesOnRequestOnly`, `SetSleepsUntilWoken` ([contract.md](contract.md#lifecycle)) |
 | `FGameplayTagQuery` blockers (block "A and not B") | Done in 0.6.2, as a requirement | absorbed by the requirements layer: a capability's `ActivationQuery` matches the published tags; blockers stay plain tags |
 | A world-wide index of published tags ("which actors are stunned?") | Idea | when gameplay must query state across arbitrary actors |
 | A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Done in 0.6.2 | [contract.md](contract.md#requirements) |
