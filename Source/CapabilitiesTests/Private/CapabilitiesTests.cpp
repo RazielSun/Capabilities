@@ -531,7 +531,7 @@ bool FCapTestsTagClaimsTest::RunTest(const FString&)
 	TestFalse(TEXT("unrelated tag"), Claims.IsTagBlocked(Fire));
 	const uint32 Gen1 = Claims.Generation();
 	Claims.AddBlock(Move, B);
-	TestEqual(TEXT("a second claim on the same tag keeps the generation"), Claims.Generation(), Gen1);
+	TestNotEqual(TEXT("a second claimant on the same tag bumps the generation (who claims is part of the verdict)"), Claims.Generation(), Gen1);
 	Claims.RemoveBlock(Move, A);
 	TestTrue(TEXT("still blocked by B"), Claims.IsTagBlocked(Dash));
 	Claims.RemoveBlock(Move, B);

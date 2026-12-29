@@ -5,6 +5,7 @@
 #include "Capabilities/BaseCapability.h"
 #include "Capabilities/CapabilityComponent.h"
 #include "Capabilities/CapabilitySystem.h"
+#include "Capabilities/CapabilityTagClaims.h"
 #include "Capabilities/CapabilityTypes.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -15,12 +16,16 @@ namespace FCapabilityDebug
 	bool bCapabilityDebugEnabled = false;
 	FString GCapabilityDebugFilter;
 
-	FString JoinInstigators(const FCapabilityTagEntry& Entry)
+	/** Instigator names of a claim, without Ignore (a capability's own claim on a tag it also blocks for others). */
+	FString JoinInstigators(const FCapabilityTagEntry& Entry, const UObject* Ignore = nullptr)
 	{
 		TArray<FString> Names;
 		for (const FCapabilityInstigator& Instigator : Entry.Instigators)
 		{
-			Names.Add(Instigator.InstigatorName.ToString());
+			if (!Ignore || Instigator.Instigator.Get() != Ignore)
+			{
+				Names.Add(Instigator.InstigatorName.ToString());
+			}
 		}
 		return FString::Join(Names, TEXT("+"));
 	}
@@ -35,26 +40,23 @@ namespace FCapabilityDebug
 		return Names.IsEmpty() ? TEXT("-") : FString::Join(Names, TEXT(","));
 	}
 
-	/** Blockers use the hierarchy direction of `CanActivate`: a parent blocker matches a child tag. */
+	/** The blockers that veto the capability: the claims matcher's verdict, so the row and `could` never disagree. */
 	FString FormatMatchingBlockers(const UCapabilityComponent& Component, const UBaseCapability& Capability)
 	{
-		TArray<FString> Matches;
-		for (const TPair<FGameplayTag, FCapabilityTagEntry>& Pair : Component.GetBlockedTagClaims())
+		TArray<FGameplayTag, TInlineAllocator<8>> Expanded;
+		FCapabilityTagClaims::ExpandWithParents(Capability.GetCapabilityTags(), Expanded);
+		TArray<FGameplayTag> Tags;
+		if (!Component.GetClaims().FindMatchingBlocks(Expanded, &Capability, &Tags))
 		{
-			if (Pair.Value.Instigators.IsEmpty())
-			{
-				continue;
-			}
-			for (const FGameplayTag& Tag : Capability.GetCapabilityTags())
-			{
-				if (Tag.MatchesTag(Pair.Key))
-				{
-					Matches.Add(FString::Printf(TEXT("%s(%s)"), *Pair.Key.ToString(), *JoinInstigators(Pair.Value)));
-					break;
-				}
-			}
+			return TEXT("-");
 		}
-		return Matches.IsEmpty() ? TEXT("-") : FString::Join(Matches, TEXT(","));
+		TArray<FString> Matches;
+		for (const FGameplayTag& Tag : Tags)
+		{
+			const FCapabilityTagEntry* Entry = Component.GetBlockedTagClaims().Find(Tag);
+			Matches.Add(FString::Printf(TEXT("%s(%s)"), *Tag.ToString(), Entry ? *JoinInstigators(*Entry, &Capability) : TEXT("")));
+		}
+		return FString::Join(Matches, TEXT(","));
 	}
 
 	/** Publications are exact actor-scoped tags, listed with the capability that published them. */

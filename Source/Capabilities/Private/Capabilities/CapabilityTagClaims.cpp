@@ -50,22 +50,27 @@ void FCapabilityTagClaims::ExpandWithParents(const FGameplayTagContainer& Tags, 
 void FCapabilityTagClaims::AddBlock(FGameplayTag Tag, UObject* Instigator)
 {
 	FCapabilityTagEntry& Entry = Blocked.FindOrAdd(Tag);
-	if (Entry.Instigators.IsEmpty())
+	const int32 Before = Entry.Instigators.Num();
+	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
+	if (Entry.Instigators.Num() != Before)
 	{
+		// Who claims a tag is part of the verdict (own claims never block their owner): any new claimant changes it.
 		++BlockGeneration;
 	}
-	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
 }
 
 void FCapabilityTagClaims::RemoveBlock(FGameplayTag Tag, UObject* Instigator)
 {
 	if (FCapabilityTagEntry* Entry = Blocked.Find(Tag))
 	{
-		Entry->Instigators.Remove(FCapabilityInstigator(Instigator));
+		if (Entry->Instigators.Remove(FCapabilityInstigator(Instigator)) == 0)
+		{
+			return;
+		}
+		++BlockGeneration;
 		if (Entry->Instigators.IsEmpty())
 		{
 			Blocked.Remove(Tag);
-			++BlockGeneration;
 		}
 	}
 }
@@ -76,23 +81,51 @@ bool FCapabilityTagClaims::IsTagBlocked(FGameplayTag CapabilityTag) const
 	{
 		return false;
 	}
-	return VisitTagAndParents(CapabilityTag, [this](FGameplayTag Current) { return Blocked.Contains(Current); });
+	return VisitTagAndParents(CapabilityTag, [this](FGameplayTag Current) {
+		const FCapabilityTagEntry* Entry = Blocked.Find(Current);
+		return Entry && IsClaimedByOther(*Entry, nullptr);
+	});
 }
 
-bool FCapabilityTagClaims::IsAnyBlocked(TConstArrayView<FGameplayTag> ExpandedTags) const
+bool FCapabilityTagClaims::IsClaimedByOther(const FCapabilityTagEntry& Entry, const UObject* IgnoreInstigator)
 {
-	if (Blocked.IsEmpty())
+	if (!IgnoreInstigator)
 	{
-		return false;
+		return !Entry.Instigators.IsEmpty();
 	}
-	for (const FGameplayTag& Tag : ExpandedTags)
+	for (const FCapabilityInstigator& Claim : Entry.Instigators)
 	{
-		if (Blocked.Contains(Tag))
+		if (Claim.Instigator.Get() != IgnoreInstigator)
 		{
 			return true;
 		}
 	}
 	return false;
+}
+
+bool FCapabilityTagClaims::FindMatchingBlocks(TConstArrayView<FGameplayTag> ExpandedTags, const UObject* IgnoreInstigator,
+	TArray<FGameplayTag>* OutMatches) const
+{
+	if (Blocked.IsEmpty())
+	{
+		return false;
+	}
+	bool bFound = false;
+	for (const FGameplayTag& Tag : ExpandedTags)
+	{
+		const FCapabilityTagEntry* Entry = Blocked.Find(Tag);
+		if (!Entry || !IsClaimedByOther(*Entry, IgnoreInstigator))
+		{
+			continue;
+		}
+		if (!OutMatches)
+		{
+			return true;
+		}
+		OutMatches->Add(Tag);
+		bFound = true;
+	}
+	return bFound;
 }
 
 void FCapabilityTagClaims::OnActiveKey(FGameplayTag Tag, int32 Delta)
@@ -147,7 +180,7 @@ int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void
 	int32 Dropped = 0;
 	for (auto It = Blocked.CreateIterator(); It; ++It)
 	{
-		Dropped += It.Value().Instigators.RemoveAll([&](const FCapabilityInstigator& Claim) {
+		const int32 DroppedHere = It.Value().Instigators.RemoveAll([&](const FCapabilityInstigator& Claim) {
 			if (Claim.Instigator.IsValid())
 			{
 				return false;
@@ -156,10 +189,14 @@ int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void
 				*It.Key().ToString(), OwnerName);
 			return true;
 		});
+		Dropped += DroppedHere;
+		if (DroppedHere > 0)
+		{
+			++BlockGeneration;
+		}
 		if (It.Value().Instigators.IsEmpty())
 		{
 			It.RemoveCurrent();
-			++BlockGeneration;
 		}
 	}
 	TArray<FGameplayTag, TInlineAllocator<4>> Cleared;
@@ -208,10 +245,10 @@ void FCapabilityTagClaims::RemoveAllBy(UObject* Instigator, const TCHAR* OwnerNa
 		{
 			UE_LOG(LogCapabilities, Warning, TEXT("Capability %s left residual blocker claim for %s on %s."), *GetNameSafe(Instigator->GetClass()),
 				*It.Key().ToString(), OwnerName);
+			++BlockGeneration;
 			if (It.Value().Instigators.IsEmpty())
 			{
 				It.RemoveCurrent();
-				++BlockGeneration;
 			}
 		}
 	}

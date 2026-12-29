@@ -23,6 +23,8 @@ struct FInputActionValue;
 
 /** Fired when the first claim makes a published tag active (bActive) or the last claim clears it. */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCapabilityActiveTagChanged, FGameplayTag /*Tag*/, bool /*bActive*/);
+/** Blueprint twin of FOnCapabilityActiveTagChanged (same edges; broadcast only while something is bound). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCapabilityActiveTagChangedBP, FGameplayTag, Tag, bool, bActive);
 
 UCLASS(ClassGroup = (Capabilities), meta = (BlueprintSpawnableComponent))
 class CAPABILITIES_API UCapabilityComponent : public UActorComponent
@@ -113,9 +115,13 @@ public:
 	UBaseCapability* FindCapability(TSubclassOf<UBaseCapability> CapabilityClass) const;
 	UBaseCapability* FindCapabilityByNetId(uint32 NetId) const;
 
-	/** Routes a semantic value synchronously to composed capabilities that no blocker holds, active or not. */
+	/**
+	 * Routes a semantic value synchronously to composed capabilities that no blocker of someone else holds, active or
+	 * not (a capability's own claims never withhold its input).
+	 */
 	void RouteInput(FGameplayTag InputTag, const FInputActionValue& Value);
 
+	/** No blocker vetoes the capability: one of someone else's claims matches its tags (see IsBlockedByOthers). */
 	bool CanActivate(const UBaseCapability* Capability) const;
 	bool IsRegistered() const { return bRegistered; }
 	bool IsEndingPlay() const { return bEndingPlay; }
@@ -125,16 +131,27 @@ public:
 	const TMap<FGameplayTag, FCapabilityTagEntry>& GetActiveTagClaims() const { return Claims.GetActive(); }
 	const FCapabilityTagClaims& GetClaims() const { return Claims; }
 
+	/** A blocker on this tag or one of its parents, whoever claims it (a tag question: no capability to ignore). */
+	UFUNCTION(BlueprintPure, Category = "Capability")
 	bool IsBlocked(FGameplayTag Tag) const;
 	/** Local claim. On a networked actor call it from OnActivated/OnDeactivated so every side reproduces it. */
 	void BlockCapabilities(FGameplayTag Tag, UObject* Instigator);
 	void UnblockCapabilities(FGameplayTag Tag, UObject* Instigator);
+	/** The tag or one of its children is published on this actor. */
+	UFUNCTION(BlueprintPure, Category = "Capability")
 	bool HasActiveTag(FGameplayTag Tag) const;
+	/** The composed capability of this class (the exact class first, then a subclass, as FindCapability<T>) is active. */
+	UFUNCTION(BlueprintPure, Category = "Capability")
+	bool IsCapabilityActive(TSubclassOf<UBaseCapability> CapabilityClass) const;
 	void AddActiveTag(FGameplayTag Tag, UObject* Instigator);
 	void RemoveActiveTag(FGameplayTag Tag, UObject* Instigator);
 
 	/** Edge-only publication of active-tag claims; duplicate claims never repeat an edge. Claim semantics are unchanged. */
 	FOnCapabilityActiveTagChanged OnActiveTagChanged;
+
+	/** The same edges for Blueprint (read-only: a listener observes, it cannot veto or change a claim). */
+	UPROPERTY(BlueprintAssignable, Category = "Capability")
+	FOnCapabilityActiveTagChangedBP OnActiveTagChangedBP;
 
 	// ---------------------------------------------------------------- Network
 
@@ -214,6 +231,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, Instanced, Category = "Capability")
 	TArray<TObjectPtr<UBaseCapability>> InstancedCapabilities;
 
+	/**
+	 * Capabilities the native parent composes that this Blueprint leaves out on purpose. BeginPlay warns (outside
+	 * Shipping) about every other native capability a Blueprint's saved arrays miss (see CapabilityComposition).
+	 */
+	UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category = "Capability")
+	TArray<TSubclassOf<UBaseCapability>> OmittedNativeCapabilities;
+
 	/** How far the server trusts a client that controls this actor; Default follows capabilities.Net.Trusted. */
 	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
 	ECapabilityNetTrust NetTrust = ECapabilityNetTrust::Default;
@@ -269,6 +293,8 @@ private:
 	void PruneStaleClaims();
 	bool HasAnyClaims() const { return !Claims.IsEmpty(); }
 	void RemoveClaimsBy(UObject* Instigator);
+	/** Both active-tag delegates; the dynamic one only when bound (no reflection cost otherwise). */
+	void BroadcastActiveTagChanged(FGameplayTag Tag, bool bActive);
 	bool ValidateClaim(FGameplayTag Tag, UObject* Instigator, const TCHAR* ClaimKind) const;
 	/** Every capability back on the schedule (control moved, went offline): each re-evaluates where it decides. */
 	void WakeAllCapabilities();

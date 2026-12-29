@@ -161,12 +161,48 @@ should not depend on finer order than that. See [contract.md](contract.md#schedu
 
 ## 6. Testing a capability of your own
 
-The system can be ticked without a map or a running game. The plugin's own tests show the pattern
-(`Source/CapabilitiesTests/Private/CapabilitiesTestWorld.h`): create a `Game` world, spawn an actor with a
-`UCapabilityComponent`, call `BeginPlay` on the world's actors, then call
-`World->GetSubsystem<UCapabilitySystem>()->TickCapabilities(1.0f / 60.0f)` as many times as you need and assert on
-`IsActive()`, blockers and active tags. Copy that fixture into your own test module rather than depending on
-`CapabilitiesTests`, which is not a public API.
+The system can be ticked without a map or a running game. `Capabilities/CapabilityTestWorld.h` (header-only, in the
+runtime module, compiled where `WITH_DEV_AUTOMATION_TESTS` is set) holds the fixture the plugin's own tests use: a
+throwaway `Game` world whose capability frames you run with fixed deltas. Your test module needs `Capabilities`,
+`Engine`, `CoreUObject` and `GameplayTags` in its dependencies, nothing else.
+
+```cpp
+#include "Capabilities/CapabilityComponent.h"
+#include "Capabilities/CapabilityTestWorld.h"
+#include "Misc/AutomationTest.h"
+#include "MyCharacter.h"
+#include "MyDashCapability.h"
+#include "MyStunCapability.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMyStunBlocksDashTest, "MyGame.Capabilities.StunBlocksDash",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FMyStunBlocksDashTest::RunTest(const FString&)
+{
+	FCapabilityTestWorld World;
+	AMyCharacter* Character = World.Spawn<AMyCharacter>();     // BeginPlay: its capabilities register
+	UCapabilityComponent* Capabilities = Character->FindComponentByClass<UCapabilityComponent>();
+
+	Capabilities->RequestCapability<UMyStunCapability>();
+	World.Tick();
+	Capabilities->RequestCapability<UMyDashCapability>();
+	World.Tick();
+	TestFalse(TEXT("the stun blocks the dash"), Capabilities->IsCapabilityActive(UMyDashCapability::StaticClass()));
+
+	World.Tick(120);                                          // 2 s of 1/60 s frames: the stun is over
+	Capabilities->RequestCapability<UMyDashCapability>();
+	World.Tick();
+	TestTrue(TEXT("the dash runs"), Capabilities->IsCapabilityActive(UMyDashCapability::StaticClass()));
+	return true;
+}
+
+#endif
+```
+
+`SpawnDeferred<T>()` then `FCapabilityTestWorld::FinishSpawning(Actor)` lets you add or tune capabilities before
+`BeginPlay`. The world never ticks the engine: movement components and timers do not run, only the capability schedule.
+Run the test with the Session Frontend or `-ExecCmds="Automation RunTests MyGame.Capabilities"`.
 
 ## 7. Networking
 

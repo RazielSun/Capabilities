@@ -8,6 +8,8 @@ public class CapabilitiesTests : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "GameplayTags", "EnhancedInput", "Capabilities", "Projects" });
+		// The Blueprint drift spec creates a Blueprint of a test actor (FKismetEditorUtilities).
+		PrivateDependencyModuleNames.Add("UnrealEd");
 	}
 }
 

@@ -24,7 +24,14 @@ class CAPABILITIES_API UBaseCapability : public UObject
 public:
 	bool IsActive() const { return bActive; }
 	bool IsPendingRemoval() const { return bPendingRemoval; }
+	/** No blocker vetoes an activation now (the blocker verdict only; ShouldActivate belongs to the schedule). */
 	bool CouldActivate() const;
+	/**
+	 * True when a blocker claimed by anything but this capability matches one of its tags or their parents. A
+	 * capability's own claims never block it: a dash that blocks "Movement" while tagged "Movement.Dash" still sees a
+	 * stun's block. The same verdict gates activation, bDeactivateWhenBlocked, IsBlockedNow and routed input.
+	 */
+	bool IsBlockedByOthers() const;
 	float GetActiveDuration() const { return ActiveDuration; }
 	/** Time since deactivation (dilated by the owner's CustomTimeDilation); also advances while the capability sleeps. */
 	float GetDeactiveDuration() const;
@@ -71,7 +78,7 @@ protected:
 	virtual void PreActivation(FCapabilityActivationParams& Params) const {}
 	virtual void PreDeactivation(FCapabilityDeactivationParams& Params) const {}
 	/**
-	 * True when a current blocker matches one of this capability's tags.
+	 * Same as IsBlockedByOthers(): a blocker claimed by someone else matches one of this capability's tags.
 	 * With bDeactivateWhenBlocked the deciding side deactivates on its own; otherwise blockers only gate activation.
 	 */
 	bool IsBlockedNow() const;
@@ -107,7 +114,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
 	ECapabilityNetMode NetMode = ECapabilityNetMode::Local;
 
-	/** Deciding side deactivates this capability while a blocker matches it (Hazelight/GAS-cancel semantics). */
+	/** Deciding side deactivates this capability while a blocker of someone else matches it (its own never do). */
 	UPROPERTY(EditDefaultsOnly, Category = "Capability")
 	bool bDeactivateWhenBlocked = false;
 
@@ -155,7 +162,7 @@ private:
 	void MaybeSleep(EDecision Decision);
 	void Sleep();
 	void Wake();
-	/** Blocker verdict against the owning component's claims, cached per claims generation. */
+	/** Blocker verdict against the owning component's claims (own claims ignored), cached per claims generation. */
 	bool IsBlockedByClaims(const FCapabilityTagClaims& Claims) const;
 	/** CapabilityTags with all their parents (rebuilt when the tag count changes). */
 	const TArray<FGameplayTag, TInlineAllocator<8>>& GetExpandedTags() const;

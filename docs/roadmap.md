@@ -6,7 +6,23 @@ Directions Capabilities could grow in. Each row is marked:
 - **Idea**: worth doing when a real project needs it; no date and no promise.
 - **Known issue**: something wrong or unfinished today, listed so nobody is surprised by it.
 
-Nothing is planned for a date. The plugin grows from what the game it was built for needs, so most rows below wait
+## Plan (2026-12-29)
+
+Decided by the author on 2026-12-29, in this order:
+
+| Phase | Version | Content | Status |
+|---|---|---|---|
+| 0 | - | The self-block rule in [contract.md](contract.md); this plan | Done in 0.6.1 |
+| 1 | 0.6.1 | One blocker matcher, own claims never block their owner (**breaking**, no opt-out); a read-only Blueprint API (`HasActiveTag`, `IsBlocked`, `IsCapabilityActive`, `OnActiveTagChangedBP`); the public test fixture `FCapabilityTestWorld`; the runtime Blueprint drift warning | Done in 0.6.1 |
+| 2 | 0.6.2 | A requirements layer: `ActivationRequiredTags` / `ActivationBlockedTags` (and an optional `FGameplayTagQuery`) checked against active tags before `ShouldActivate`, `bDeactivateWhenRequirementsLost`, a debug Requirements column; docs on push (blockers) against pull (requirements) | Planned |
+| 3 | - | A ready-made debug view: `showdebug capabilities` in the runtime module, optionally a Gameplay Debugger category module; a Win64 record | Planned |
+| 4 | - | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Planned |
+
+Deferred on purpose: a world tag index, the per-frame cost items below, request latency, an editor-time Blueprint
+drift validator (the runtime warning and `FindDroppedNative` exist; a validator comes later), prediction, and all
+networking work (the author decided on 2026-12-29 not to invest in it now; its rows below stay as they are).
+
+Nothing else is planned for a date. The plugin grows from what the game it was built for needs, so most rows below wait
 for a trigger: a project that hits the problem. If one of them is your problem, open an issue with the case; that is
 what moves a row up.
 
@@ -14,26 +30,27 @@ what moves a row up.
 
 | Direction | Status | Trigger or note |
 |---|---|---|
-| Blocker matching written once (it exists three times: claims, debug snapshot, host helpers) | Known issue | found by a code review in 2026-12; behaviour is the same in each copy |
 | Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | same review; measure with `Capabilities.Perf` before and after |
 | Request latency independent of tick order | Known issue | how soon a request takes effect depends on where in the engine frame it is made |
 | `FGameplayTagQuery` blockers (block "A and not B") | Idea | when a real conflict cannot be expressed with the tag hierarchy |
 | A world-wide index of published tags ("which actors are stunned?") | Idea | when gameplay must query state across arbitrary actors |
-| A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Idea | when a bug comes from an author forgetting to declare a conflict |
+| A requirements layer: a capability declares the tags it needs or excludes, and the core checks it | Planned | phase 2, 0.6.2 |
 | A spawn-independent ordering key for capabilities of equal group and order | Idea | when registration order becomes an observable gameplay problem |
 | Capability sets swapped by level volumes or data assets | Idea | when level design needs regions that swap reusable sets |
-| A warning when a Blueprint's saved `InstancedCapabilities` miss a capability its C++ parent now creates | Idea | the game this plugin comes from checks this in its own tests; the core has no such check |
+| An editor validator for Blueprints whose saved `InstancedCapabilities` miss a capability their C++ parent now creates | Idea | 0.6.1 warns at `BeginPlay` and has `CapabilityComposition::FindDroppedNative`; a save-time validator is deferred |
 
 ## Tooling
 
 | Direction | Status | Trigger or note |
 |---|---|---|
-| A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Idea | today a host draws the snapshot itself; the plugin stays free of Slate and editor code at runtime, so this would be a separate module |
-| A sample project or demo map | Idea | `Samples/CapabilitiesProbe` covers checks, not learning |
+| A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Planned (phase 3) | today a host draws the snapshot itself; the plugin stays free of Slate and editor code at runtime, so this would be a separate module |
+| A sample project or demo map | Planned (phase 4) | `Samples/CapabilitiesProbe` covers checks, not learning |
 | Win64 and Mac in the release record | Idea | Win64 was used for earlier multi-process runs, not built for 0.6.0; Mac has never been built |
 | CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today |
 
 ## Networking (experimental)
+
+Deferred by the author on 2026-12-29: no networking work is planned now; the rows below wait.
 
 | Direction | Status | Trigger or note |
 |---|---|---|
@@ -51,7 +68,7 @@ what moves a row up.
 These were considered and left out on purpose; the reasons are in [contract.md](contract.md) and the README:
 
 - Blueprint lifecycle hooks (`BlueprintNativeEvent` on every predicate and tick): reflection cost on the hot path and
-  a weaker side-effect contract. Blueprint tunes native instances and binds input.
+  a weaker side-effect contract. Blueprint tunes native instances, binds input and reads state (0.6.1).
 - Capabilities that reference each other directly: tags keep each one removable and make conflicts visible.
 - A schedule per component: it cannot order movement on one actor before gameplay on another.
 - Latched requests: a request blocked in its frame expires instead of firing later.

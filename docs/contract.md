@@ -95,7 +95,8 @@ The owner's movement component (`UPawnMovementComponent`) is a tick prerequisite
 
 Mutation during a capability callback is safe. Adds initialize at once and join the schedule on the next frame;
 removals are marked at once, skipped if their turn has not come, and flushed after the pass. Re-entrant ticking is
-refused. Tests call `UCapabilitySystem::TickCapabilities(float)` with fixed deltas instead of ticking a world.
+refused. Tests call `UCapabilitySystem::TickCapabilities(float)` with fixed deltas instead of ticking a world; the
+public `FCapabilityTestWorld` (`Capabilities/CapabilityTestWorld.h`) is that fixture.
 
 `capabilities.LegacyTickableSchedule 1` restores the 0.1 single-tickable schedule.
 
@@ -117,8 +118,28 @@ Hierarchy is directional:
 - publishing `State.Movement.Dashing` satisfies a query for `State.Movement`; a parent publication does not pretend
   the more specific child is active.
 
+**Own claims never block their owner.** A blocker counts against a capability only when someone other than that
+capability claims it. A dash tagged `Capability.Movement.Dash` that blocks `Capability.Movement` holds every other
+movement capability down and still runs, receives routed input and keeps `bDeactivateWhenBlocked` usable; a stun that
+blocks `Capability.Movement` as well blocks the dash. One matcher (`FCapabilityTagClaims::FindMatchingBlocks`) gives
+this verdict to activation, `CouldActivate()`, `IsBlockedByOthers()` (public) and `IsBlockedNow()` (protected, the
+same), `bDeactivateWhenBlocked`, `RouteInput` and the debug rows. `UCapabilityComponent::IsBlocked(Tag)` asks about a
+tag, not a capability, and counts every claim.
+
 Blockers only gate activation. An active capability ends on a blocker when it sets `bDeactivateWhenBlocked`, or
-when its `ShouldDeactivate()` polls the protected `IsBlockedNow()`.
+when its `ShouldDeactivate()` polls `IsBlockedNow()`.
+
+## Blueprint (read-only)
+
+Blueprint observes, it never drives a capability: `UCapabilityComponent::HasActiveTag`, `IsBlocked` and
+`IsCapabilityActive(Class)` (exact class first, then a subclass) are `BlueprintPure`, and `OnActiveTagChangedBP`
+(`BlueprintAssignable`) carries the same edges as the native `OnActiveTagChanged`, broadcast only while bound. There
+are no Blueprint lifecycle hooks.
+
+**Blueprint drift.** A Blueprint saves its own copy of `InstancedCapabilities`, so a capability its C++ parent composes
+later is missing from it. `UCapabilityComponent::BeginPlay` warns (outside Shipping) for each capability of the nearest
+native class's same-named component that the actor lacks; `CapabilityComposition::FindDroppedNative(Actor)` returns
+them for an editor check of saved Blueprints. List a deliberate removal in `OmittedNativeCapabilities`.
 
 ## Input
 
@@ -162,5 +183,6 @@ capabilities.Dump             # log the world's schedule to LogCapabilities
 ```
 
 Rows hold owner, component, category, class, phase, explicit and registration order, state and duration,
-`Unblocked` (no blocker vetoes activation), capability tags, matching blockers and active publications.
+`Unblocked` (no blocker vetoes activation), capability tags, the matching blockers of others (the same verdict as
+`Unblocked`; a capability's own claims are not listed) and active publications.
 `capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick.

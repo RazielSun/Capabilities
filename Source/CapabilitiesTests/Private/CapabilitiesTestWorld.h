@@ -2,15 +2,12 @@
 
 #pragma once
 
-// Shared fixture of the plugin's automation tests: a throwaway Game world ticked through
-// UCapabilitySystem::TickCapabilities, the test-only tags and spawn helpers.
+// Shared fixture of the plugin's automation tests: the public FCapabilityTestWorld, the test-only tags and spawn helpers.
 
 #include "CapabilitiesTestTypes.h"
 
 #include "Capabilities/CapabilitySystem.h"
-#include "Engine/Engine.h"
-#include "Engine/World.h"
-#include "GameFramework/WorldSettings.h"
+#include "Capabilities/CapabilityTestWorld.h"
 #include "GameplayTagsManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/AutomationTest.h"
@@ -46,67 +43,13 @@ namespace CapTests
 		return FGameplayTag::RequestGameplayTag(FName(Name));
 	}
 
-	struct FTestWorld
+	/** The public fixture (Capabilities/CapabilityTestWorld.h) plus spawn helpers typed for the specs' test actor. */
+	struct FTestWorld : FCapabilityTestWorld
 	{
-		UWorld* World = nullptr;
-		TArray<AActor*> Spawned;
-
-		FTestWorld()
-		{
-			World = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("CapTestsWorld")));
-			FWorldContext& Ctx = GEngine->CreateNewWorldContext(EWorldType::Game);
-			Ctx.SetCurrentWorld(World);
-			FURL URL;
-			World->InitializeActorsForPlay(URL);
-			World->BeginPlay();
-			World->GetWorldSettings()->NotifyBeginPlay(); // no GameMode/GameInstance: begin play directly
-			check(World->HasBegunPlay());
-		}
-		~FTestWorld()
-		{
-			if (!World)
-			{
-				return;
-			}
-			for (AActor* Actor : Spawned)
-			{
-				if (IsValid(Actor))
-				{
-					Actor->Destroy();
-				}
-			}
-			GEngine->DestroyWorldContext(World);
-			World->DestroyWorld(false);
-		}
-		/**
-		 * Tears the world down the way a world destroyed without EndPlay goes: subsystems deinitialize while the actors
-		 * still hold their registrations. The actors are left to GC; the fixture owns nothing afterwards.
-		 */
-		void DestroyWithoutEndPlay()
-		{
-			GEngine->DestroyWorldContext(World);
-			World->DestroyWorld(false);
-			World = nullptr;
-			Spawned.Reset();
-		}
-		UCapabilitySystem* System() const { return World->GetSubsystem<UCapabilitySystem>(); }
-		void Tick(int32 Frames = 1) const
-		{
-			for (int32 I = 0; I < Frames; ++I)
-			{
-				System()->TickCapabilities(Dt);
-			}
-		}
+		FTestWorld() : FCapabilityTestWorld(FName(TEXT("CapTestsWorld"))) {}
 		/** Spawns deferred so capabilities can be added and configured before BeginPlay. */
-		ACapTestActor* Begin(UClass* ActorClass = ACapTestActor::StaticClass())
-		{
-			FActorSpawnParameters Params;
-			Params.bDeferConstruction = true;
-			ACapTestActor* Actor = World->SpawnActor<ACapTestActor>(ActorClass, FTransform::Identity, Params);
-			Spawned.Add(Actor);
-			return Actor;
-		}
-		static void Finish(ACapTestActor* Actor) { Actor->FinishSpawning(FTransform::Identity); }
+		ACapTestActor* Begin(UClass* ActorClass = ACapTestActor::StaticClass()) { return SpawnDeferred<ACapTestActor>(ActorClass); }
+		static void Finish(ACapTestActor* Actor) { FinishSpawning(Actor); }
 	};
 
 	template <typename T>

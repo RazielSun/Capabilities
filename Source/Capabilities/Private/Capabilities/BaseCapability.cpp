@@ -163,7 +163,7 @@ bool UBaseCapability::IsBlockedByClaims(const FCapabilityTagClaims& Claims) cons
 	GetExpandedTags();
 	if (BlockCacheGeneration != Claims.Generation())
 	{
-		bBlockCache = Claims.IsAnyBlocked(ExpandedTags);
+		bBlockCache = Claims.FindMatchingBlocks(ExpandedTags, this);
 		BlockCacheGeneration = Claims.Generation();
 	}
 	return bBlockCache;
@@ -182,7 +182,8 @@ bool UBaseCapability::WasActivationRequestedThisFrame() const
 
 bool UBaseCapability::ShouldActivate() const { return false; }
 bool UBaseCapability::ShouldDeactivate() const { return false; }
-bool UBaseCapability::IsBlockedNow() const { return CapabilityComp && !CapabilityComp->CanActivate(this); }
+bool UBaseCapability::IsBlockedByOthers() const { return CapabilityComp && !CapabilityComp->CanActivate(this); }
+bool UBaseCapability::IsBlockedNow() const { return IsBlockedByOthers(); }
 void UBaseCapability::ResetForNewPlay()
 {
 	// Per-play bookkeeping only: authored settings stay. Shutdown already left it inactive and detached.

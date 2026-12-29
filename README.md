@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.0_beta-orange.svg" alt="Version 0.6.0 beta">
+  <img src="https://img.shields.io/badge/version-0.6.1_beta-orange.svg" alt="Version 0.6.1 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.0, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.1, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -42,7 +42,7 @@ Capabilities splits that class by behaviour and makes the rules between behaviou
   fixed steps and no map. The plugin ships its tests (`Capabilities.Core`, `Capabilities.Net`, `Capabilities.Perf`).
 
 **It is not for** projects that author gameplay in Blueprint: lifecycle hooks are C++ virtual functions by design
-(Blueprint can tune a capability's properties and bind input to it, not implement one). It is not an attribute or
+(Blueprint can tune a capability's properties, bind input to it and read state, not implement one). It is not an attribute or
 effect system: there are no attributes, gameplay effects, costs or cooldown objects. It is not a production-ready
 networking layer: a networked game would have to finish and check the experimental half first. And it brings no
 content: no characters, animations, maps or concrete abilities. See [Limitations](#limitations).
@@ -258,8 +258,9 @@ The code is platform-neutral (engine modules only, no platform-specific code); t
 ## Limitations
 
 - C++ only: capabilities cannot be written in Blueprint. A Blueprint subclass of an actor keeps its own saved copy of
-  `InstancedCapabilities`, so a tuned capability added later in C++ does not reach it; put untuned capabilities in
-  `DefaultCapabilities` (`AddDefaultCapability`), and add a CoreRedirect when you rename a capability class.
+  `InstancedCapabilities`, so a tuned capability added later in C++ does not reach it (`BeginPlay` warns about it
+  outside Shipping); put untuned capabilities in `DefaultCapabilities` (`AddDefaultCapability`), and add a CoreRedirect
+  when you rename a capability class.
 - One `UCapabilityComponent` per actor and one instance per capability class.
 - No attributes, effects, costs, cooldowns, compound capabilities or save/load of capability state.
 - Networking is experimental: no prediction or rollback, the server does not simulate capabilities, Iris is untested,
@@ -273,9 +274,10 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0, Mac | | not built |
+| Win64 for 0.6.0 and 0.6.1, Mac | | not built |
 
 ## Test
 

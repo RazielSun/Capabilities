@@ -2,6 +2,38 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.1 — 2026-12-29
+
+**Breaking:** a capability's own blocker claims no longer block it. Code that relied on a capability blocking itself
+(through a tag it blocks for others, or its parent) changes behaviour; see below.
+
+### Core
+- **Own claims never block their owner** (breaking, no opt-out). A dash tagged `Movement.Dash` that blocks `Movement`
+  used to veto itself: `IsBlockedNow()` was true while it ran, `bDeactivateWhenBlocked` ended it in its first frame and
+  `RouteInput` withheld its input. Now only someone else's claims count, for activation, `CouldActivate()`,
+  `IsBlockedNow()`, `bDeactivateWhenBlocked`, `RouteInput` and the debug rows. `UCapabilityComponent::IsBlocked(Tag)`
+  still counts every claim (it asks about a tag, not a capability).
+- One blocker matcher, `FCapabilityTagClaims::FindMatchingBlocks(ExpandedTags, IgnoreInstigator, OutMatches)`, used by
+  the cached verdict, the cross-component `CanActivate` and the debug snapshot (each had its own copy). The debug
+  Blockers column lists only claims that veto the row.
+- `UBaseCapability::IsBlockedByOthers()`, public: the verdict hosts used to rebuild from `GetBlockedTagClaims()`.
+- `FCapabilityTagClaims::Generation()` changes on every blocker claim added or released, not only when a tag starts or
+  stops being blocked: the cached verdict depends on who claims a tag.
+- Blueprint drift warning: `UCapabilityComponent::BeginPlay` warns (outside Shipping) for each capability the nearest
+  native class composes that a Blueprint actor lacks; `CapabilityComposition::FindDroppedNative(Actor)` for editor
+  checks; `OmittedNativeCapabilities` lists deliberate removals.
+
+### Blueprint (read-only)
+- `UCapabilityComponent::HasActiveTag`, `IsBlocked` and the new `IsCapabilityActive(Class)` are `BlueprintPure`;
+  `OnActiveTagChangedBP` (`BlueprintAssignable`) carries the active-tag edges, broadcast only while bound. No lifecycle
+  hooks.
+
+### Tests
+- `Capabilities/CapabilityTestWorld.h`: the tests' world fixture is public (`FCapabilityTestWorld`, header-only, in the
+  runtime module) for hosts' own tests; getting started section 6 shows one.
+- `Capabilities.Core.SelfBlock.*`, `BlueprintApi.*`, `BlueprintDrift.WarnsUnlessOmitted`, `TestWorld.PublicFixture`.
+  `CapabilitiesTests` depends on `UnrealEd` (the drift spec creates a Blueprint).
+
 ## 0.6.0 — 2026-12-29
 
 First public release from its own repository. Breaking: `FindCapability<T>()` also returns subclasses (below);

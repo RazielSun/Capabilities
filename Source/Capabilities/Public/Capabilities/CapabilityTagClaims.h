@@ -12,7 +12,8 @@
  * A claim is (tag, instigator); a tag counts while at least one live instigator claims it.
  * - Blocks match by hierarchy from the capability's side: a blocker on "Move" blocks a capability tagged "Move.Dash".
  *   Lookups walk the capability tag and its parents through a hash map, so their cost does not grow with the number
- *   of blockers. Generation() changes whenever the blocked tag set changes, so callers can cache a verdict.
+ *   of blockers. A capability's own claims never block it (FindMatchingBlocks is the one matcher every verdict uses).
+ *   Generation() changes whenever a blocker claim is added or released, so callers can cache a verdict.
  * - Active tags are published exact; HasActiveTag("Move") is true while "Move.Dash" is published (parents are
  *   counted when a tag is published).
  */
@@ -27,10 +28,18 @@ struct CAPABILITIES_API FCapabilityTagClaims
 
 	void AddBlock(FGameplayTag Tag, UObject* Instigator);
 	void RemoveBlock(FGameplayTag Tag, UObject* Instigator);
-	/** True when a blocker is on this tag or one of its parents. */
+	/** True when a blocker is on this tag or one of its parents, whoever claims it. */
 	bool IsTagBlocked(FGameplayTag CapabilityTag) const;
 	/** Same for a tag set already expanded with its parents (see ExpandWithParents): one hash lookup per entry. */
-	bool IsAnyBlocked(TConstArrayView<FGameplayTag> ExpandedTags) const;
+	bool IsAnyBlocked(TConstArrayView<FGameplayTag> ExpandedTags) const { return FindMatchingBlocks(ExpandedTags, nullptr); }
+	/**
+	 * The blocker matcher. A blocker matches when its tag is in ExpandedTags (a capability's tags with their parents, see
+	 * ExpandWithParents) and an instigator other than IgnoreInstigator claims it: a capability passes itself, so its own
+	 * claims never block it. Returns true on a match; with OutMatches it collects every matching blocked tag, without it
+	 * stops at the first.
+	 */
+	bool FindMatchingBlocks(TConstArrayView<FGameplayTag> ExpandedTags, const UObject* IgnoreInstigator,
+		TArray<FGameplayTag>* OutMatches = nullptr) const;
 
 	/** Returns true when the tag became active (first claim). */
 	bool AddActive(FGameplayTag Tag, UObject* Instigator);
@@ -52,6 +61,8 @@ struct CAPABILITIES_API FCapabilityTagClaims
 	static void ExpandWithParents(const FGameplayTagContainer& Tags, TArray<FGameplayTag, TInlineAllocator<8>>& Out);
 
 private:
+	/** The claim holds the tag for someone else than IgnoreInstigator (a stale instigator counts until it is pruned). */
+	static bool IsClaimedByOther(const FCapabilityTagEntry& Entry, const UObject* IgnoreInstigator);
 	void OnActiveKey(FGameplayTag Tag, int32 Delta);
 
 	TMap<FGameplayTag, FCapabilityTagEntry> Blocked;

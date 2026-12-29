@@ -20,6 +20,19 @@ class UCapTestInstigator : public UObject
 	GENERATED_BODY()
 };
 
+/** Records the Blueprint active-tag delegate's edges (bound like a Blueprint event: a UFUNCTION). */
+UCLASS(HideDropdown)
+class UCapTestTagListener : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	TArray<TPair<FGameplayTag, bool>> Edges;
+
+	UFUNCTION()
+	void OnTagChanged(FGameplayTag Tag, bool bActive) { Edges.Emplace(Tag, bActive); }
+};
+
 USTRUCT()
 struct FCapTestPayload
 {

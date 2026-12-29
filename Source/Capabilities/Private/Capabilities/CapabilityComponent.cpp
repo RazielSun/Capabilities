@@ -5,6 +5,7 @@
 
 #include "Algo/BinarySearch.h"
 #include "Capabilities/BaseCapability.h"
+#include "Capabilities/CapabilityComposition.h"
 #include "Capabilities/CapabilityNetLog.h"
 #include "Capabilities/CapabilitySystem.h"
 #include "Capabilities/CapabilityTypes.h"
@@ -93,6 +94,7 @@ void UCapabilityComponent::BeginPlay()
 	bInBeginPlay = false;
 	RegisterAcceptedCapabilities();
 	RebuildCrumbTable();
+	CapabilityComposition::WarnDroppedNative(*this);
 
 	if (bNetworked)
 	{
@@ -291,7 +293,8 @@ void UCapabilityComponent::RouteInput(FGameplayTag InputTag, const FInputActionV
 	for (UBaseCapability* Capability : CapabilitiesToRoute)
 	{
 		// Only capabilities no blocker holds get input, active or not: an active one that a blocker holds (movement
-		// during a slide) must not act on it either. Its held state lives in the input component, which is updated
+		// during a slide) must not act on it either. Its own claims never count (the slide itself still gets input).
+		// Its held state lives in the input component, which is updated
 		// before routing, so nothing is lost while it is blocked.
 		// A capability removed by an earlier handler has bPendingRemoval set and its component cleared.
 		if (Capability && Capability->CapabilityComp == this && !Capability->bPendingRemoval && CanActivate(Capability))
@@ -340,20 +343,50 @@ bool UCapabilityComponent::CanActivate(const UBaseCapability* Capability) const
 	}
 	if (Capability->CapabilityComp == this)
 	{
-		return !Capability->IsBlockedByClaims(Claims); // cached until the blocked tag set changes
+		return !Capability->IsBlockedByClaims(Claims); // cached until a blocker claim changes
 	}
-	for (const FGameplayTag& Tag : Capability->GetCapabilityTags())
-	{
-		if (Claims.IsTagBlocked(Tag))
-		{
-			return false;
-		}
-	}
-	return true;
+	// A capability of another component asks about this one's claims: same matcher, no cache.
+	TArray<FGameplayTag, TInlineAllocator<8>> Expanded;
+	FCapabilityTagClaims::ExpandWithParents(Capability->GetCapabilityTags(), Expanded);
+	return !Claims.FindMatchingBlocks(Expanded, Capability);
 }
 
 bool UCapabilityComponent::IsBlocked(FGameplayTag Tag) const { return Claims.IsTagBlocked(Tag); }
 bool UCapabilityComponent::HasActiveTag(FGameplayTag Tag) const { return Claims.HasActiveTag(Tag); }
+
+bool UCapabilityComponent::IsCapabilityActive(TSubclassOf<UBaseCapability> CapabilityClass) const
+{
+	if (!CapabilityClass)
+	{
+		return false;
+	}
+	const UBaseCapability* Derived = nullptr;
+	for (const UBaseCapability* Capability : Capabilities)
+	{
+		if (!Capability)
+		{
+			continue;
+		}
+		if (Capability->GetClass() == CapabilityClass)
+		{
+			return Capability->IsActive();
+		}
+		if (!Derived && Capability->IsA(CapabilityClass))
+		{
+			Derived = Capability;
+		}
+	}
+	return Derived && Derived->IsActive();
+}
+
+void UCapabilityComponent::BroadcastActiveTagChanged(FGameplayTag Tag, bool bActive)
+{
+	OnActiveTagChanged.Broadcast(Tag, bActive);
+	if (OnActiveTagChangedBP.IsBound())
+	{
+		OnActiveTagChangedBP.Broadcast(Tag, bActive);
+	}
+}
 
 bool UCapabilityComponent::ValidateClaim(FGameplayTag Tag, UObject* Instigator, const TCHAR* ClaimKind) const
 {
@@ -388,7 +421,7 @@ void UCapabilityComponent::AddActiveTag(FGameplayTag Tag, UObject* Instigator)
 	check(IsInGameThread());
 	if (ValidateClaim(Tag, Instigator, TEXT("active tag")) && Claims.AddActive(Tag, Instigator))
 	{
-		OnActiveTagChanged.Broadcast(Tag, true);
+		BroadcastActiveTagChanged(Tag, true);
 	}
 }
 
@@ -397,7 +430,7 @@ void UCapabilityComponent::RemoveActiveTag(FGameplayTag Tag, UObject* Instigator
 	check(IsInGameThread());
 	if (Tag.IsValid() && Instigator && Claims.RemoveActive(Tag, Instigator))
 	{
-		OnActiveTagChanged.Broadcast(Tag, false);
+		BroadcastActiveTagChanged(Tag, false);
 	}
 }
 
@@ -527,12 +560,12 @@ void UCapabilityComponent::RegisterAcceptedCapabilities()
 void UCapabilityComponent::PruneStaleClaims()
 {
 	check(IsInGameThread());
-	Claims.PruneStale(*GetName(), [this](FGameplayTag Tag) { OnActiveTagChanged.Broadcast(Tag, false); });
+	Claims.PruneStale(*GetName(), [this](FGameplayTag Tag) { BroadcastActiveTagChanged(Tag, false); });
 }
 
 void UCapabilityComponent::RemoveClaimsBy(UObject* Instigator)
 {
-	Claims.RemoveAllBy(Instigator, *GetName(), [this](FGameplayTag Tag) { OnActiveTagChanged.Broadcast(Tag, false); });
+	Claims.RemoveAllBy(Instigator, *GetName(), [this](FGameplayTag Tag) { BroadcastActiveTagChanged(Tag, false); });
 }
 
 void UCapabilityComponent::WakeAllCapabilities()
