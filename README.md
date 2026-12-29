@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.3_beta-orange.svg" alt="Version 0.6.3 beta">
+  <img src="https://img.shields.io/badge/version-0.6.4_beta-orange.svg" alt="Version 0.6.4 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.3, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.4, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -293,12 +293,13 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.4, 2026-12-29 | the same checks: 113 of 113 plugin tests on each engine (115 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` faster than 0.6.1 on every row, the 0.6.2 regression found and fixed ([proof](docs/proofs/2026-12-29-linux-0.6.4/README.md)) |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.3, 2026-12-29 | the same checks: 111 of 111 plugin tests on each engine (113 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` unchanged against 0.6.2; `showdebug capabilities` seen in a game frame ([proof](docs/proofs/2026-12-29-linux-0.6.3/README.md)). The Gameplay Debugger category was not seen on screen |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.2, 2026-12-29 | the same checks: 104 of 104 plugin tests on each engine (106 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` is slower than 0.6.1 on most rows, a known issue ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0 to 0.6.3, Mac | | not built |
+| Win64 for 0.6.0 to 0.6.4, Mac | | not built |
 
 ## Test
 

@@ -74,14 +74,30 @@ struct CAPABILITIES_API FCapabilityTagClaims
 	static void ExpandWithParents(const FGameplayTagContainer& Tags, TArray<FGameplayTag, TInlineAllocator<8>>& Out);
 
 private:
+	// First: the schedule reads the counters for every awake capability, next to its component's flags.
+	uint32 BlockGeneration = 1;
+	uint32 ActiveTagGeneration = 1;
 	/** The claim holds the tag for someone else than IgnoreInstigator (a stale instigator counts until it is pruned). */
 	static bool IsClaimedByOther(const FCapabilityTagEntry& Entry, const UObject* IgnoreInstigator);
 	void OnActiveKey(FGameplayTag Tag, int32 Delta);
+	/** Claimants bookkeeping: one more or one fewer claim (block or active) by Instigator. */
+	void AddClaimant(const FCapabilityInstigator& Claim);
+	void RemoveClaimant(const FCapabilityInstigator& Claim);
+	/** Rebuilt from both maps after a slow prune. */
+	void RebuildClaimants();
 
 	TMap<FGameplayTag, FCapabilityTagEntry> Blocked;
 	TMap<FGameplayTag, FCapabilityTagEntry> Active;
 	/** Published tags and all their parents, counted per published tag (HasActiveTag in one lookup). */
 	TMap<FGameplayTag, int32> ActiveWithParents;
-	uint32 BlockGeneration = 1;
-	uint32 ActiveTagGeneration = 1;
+	/**
+	 * Every distinct instigator of a claim in either map, with its number of claims. PruneStale checks these (usually a
+	 * handful) instead of walking every claim each frame, and walks the maps only when one of them is gone.
+	 */
+	struct FClaimant
+	{
+		TWeakObjectPtr<UObject> Instigator;
+		int32 Claims = 0;
+	};
+	TArray<FClaimant, TInlineAllocator<4>> Claimants;
 };

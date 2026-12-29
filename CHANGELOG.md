@@ -2,6 +2,33 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.4 — 2026-12-29
+
+Performance. The 0.6.2 regression is found and fixed, and the schedule is faster than 0.6.1 on every benchmark row.
+No API or behaviour changes; hosts rebuild (the object layout of `UBaseCapability` and `UCapabilityComponent` changed).
+
+### Cause of the 0.6.2 regression
+- The requirements properties (about 144 bytes) were appended to `UBaseCapability`: a subclass's first fields, which
+  `ShouldActivate` reads, left the cache line they shared with the blocker cache, and each capability grew from 440 to
+  584 bytes. 0.6.1 with nothing but a 144-byte pad in the same place reproduces 0.6.3 on every row; the requirements
+  logic costs nothing measurable ([proof](docs/proofs/2026-12-29-linux-0.6.4/README.md)).
+
+### Core
+- Stale claims are pruned by distinct instigator: `FCapabilityTagClaims` keeps its claimants with claim counts and
+  walks its maps only when one of them is gone (it walked every claim of every component each frame).
+- The fields the schedule reads for an awake capability fill its first three cache lines (declaration order only);
+  the component's `bEndingPlay`, `bNetworked` and the claims' generation counters sit together; `IsNetworked()` is
+  inline; an own capability's blocker verdict compares the cached generation without looking into the claim map.
+- The slot loop and the two component sweeps test the mirrored garbage flag instead of `IsValid` (no object-array
+  lookup per capability); the movement prerequisite search compares the component count first.
+- `FCapabilityScheduleStats::LastSectionMs` / `AvgSectionMs` split each frame by `ECapabilityScheduleSection`
+  (mutations, claim prune, net, the slots of each phase, prerequisites); `GetScheduleSectionName`.
+
+### Tests
+- `Capabilities.Perf.Stress` (six worst cases: requirements everywhere, publish churn, blockers from several instigators
+  with churn, claims made by active capabilities, request bursts, 5000x20 with all of it); Scale, Blocks, Bench and
+  Stress log a `PHASES` line. `Core.Tags.Cleanup.PruneChecksEveryClaimant`.
+
 ## 0.6.3 — 2026-12-29
 
 Tooling (phase 3 of the plan): ready-made on-screen views over the debug snapshot. Nothing changes in the schedule; the
@@ -42,8 +69,8 @@ A requirements layer (pull), next to the blockers (push). Nothing changes for a 
   `HasAllActiveTags`, `HasAnyActiveTag`, `MakeActiveTagContainer` (published tags with parents, for a query). The
   claims keep their 0.6.1 size: the new counter fits the padding, and no cached container is stored.
 - This absorbs the roadmap's "`FGameplayTagQuery` blockers" idea: a query is a requirement, not a blocker.
-- **Known issue:** `Capabilities.Perf` is slower than 0.6.1 on most rows (Blocks 10 about +38 %, Scale idle-polled
-  +23 %, Bench +5 %), with no requirements declared; the cause is not found
+- **Known issue (fixed in 0.6.4):** `Capabilities.Perf` is slower than 0.6.1 on most rows (Blocks 10 about +38 %, Scale
+  idle-polled +23 %, Bench +5 %), with no requirements declared; the cause was the object layout, see 0.6.4
   ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)).
 
 ### Debugging

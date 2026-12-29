@@ -51,9 +51,11 @@ void FCapabilityTagClaims::AddBlock(FGameplayTag Tag, UObject* Instigator)
 {
 	FCapabilityTagEntry& Entry = Blocked.FindOrAdd(Tag);
 	const int32 Before = Entry.Instigators.Num();
-	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
+	const FCapabilityInstigator Claim(Instigator);
+	Entry.Instigators.AddUnique(Claim);
 	if (Entry.Instigators.Num() != Before)
 	{
+		AddClaimant(Claim);
 		// Who claims a tag is part of the verdict (own claims never block their owner): any new claimant changes it.
 		++BlockGeneration;
 	}
@@ -63,10 +65,12 @@ void FCapabilityTagClaims::RemoveBlock(FGameplayTag Tag, UObject* Instigator)
 {
 	if (FCapabilityTagEntry* Entry = Blocked.Find(Tag))
 	{
-		if (Entry->Instigators.Remove(FCapabilityInstigator(Instigator)) == 0)
+		const FCapabilityInstigator Claim(Instigator);
+		if (Entry->Instigators.Remove(Claim) == 0)
 		{
 			return;
 		}
+		RemoveClaimant(Claim);
 		++BlockGeneration;
 		if (Entry->Instigators.IsEmpty())
 		{
@@ -146,7 +150,13 @@ bool FCapabilityTagClaims::AddActive(FGameplayTag Tag, UObject* Instigator)
 {
 	FCapabilityTagEntry& Entry = Active.FindOrAdd(Tag);
 	const bool bBecameActive = Entry.Instigators.IsEmpty();
-	Entry.Instigators.AddUnique(FCapabilityInstigator(Instigator));
+	const FCapabilityInstigator Claim(Instigator);
+	const int32 Before = Entry.Instigators.Num();
+	Entry.Instigators.AddUnique(Claim);
+	if (Entry.Instigators.Num() != Before)
+	{
+		AddClaimant(Claim);
+	}
 	if (bBecameActive)
 	{
 		OnActiveKey(Tag, 1);
@@ -161,7 +171,11 @@ bool FCapabilityTagClaims::RemoveActive(FGameplayTag Tag, UObject* Instigator)
 	{
 		return false;
 	}
-	Entry->Instigators.Remove(FCapabilityInstigator(Instigator));
+	const FCapabilityInstigator Claim(Instigator);
+	if (Entry->Instigators.Remove(Claim) > 0)
+	{
+		RemoveClaimant(Claim);
+	}
 	if (!Entry->Instigators.IsEmpty())
 	{
 		return false;
@@ -214,8 +228,65 @@ FGameplayTagContainer FCapabilityTagClaims::MakeActiveTagContainer() const
 	return Container;
 }
 
+void FCapabilityTagClaims::AddClaimant(const FCapabilityInstigator& Claim)
+{
+	for (FClaimant& Claimant : Claimants)
+	{
+		if (Claimant.Instigator == Claim.Instigator)
+		{
+			++Claimant.Claims;
+			return;
+		}
+	}
+	Claimants.Add({Claim.Instigator, 1});
+}
+
+void FCapabilityTagClaims::RemoveClaimant(const FCapabilityInstigator& Claim)
+{
+	for (int32 Index = 0; Index < Claimants.Num(); ++Index)
+	{
+		if (Claimants[Index].Instigator == Claim.Instigator)
+		{
+			if (--Claimants[Index].Claims <= 0)
+			{
+				Claimants.RemoveAtSwap(Index, EAllowShrinking::No);
+			}
+			return;
+		}
+	}
+}
+
+void FCapabilityTagClaims::RebuildClaimants()
+{
+	Claimants.Reset();
+	for (const TMap<FGameplayTag, FCapabilityTagEntry>* Map : {&Blocked, &Active})
+	{
+		for (const TPair<FGameplayTag, FCapabilityTagEntry>& Pair : *Map)
+		{
+			for (const FCapabilityInstigator& Claim : Pair.Value.Instigators)
+			{
+				AddClaimant(Claim);
+			}
+		}
+	}
+}
+
 int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void(FGameplayTag Tag)> OnActiveCleared)
 {
+	// Fast path, every frame: no claim can be stale while every distinct instigator is alive.
+	bool bAllAlive = true;
+	for (const FClaimant& Claimant : Claimants)
+	{
+		if (!Claimant.Instigator.IsValid())
+		{
+			bAllAlive = false;
+			break;
+		}
+	}
+	if (bAllAlive)
+	{
+		return 0;
+	}
 	int32 Dropped = 0;
 	for (auto It = Blocked.CreateIterator(); It; ++It)
 	{
@@ -260,6 +331,8 @@ int32 FCapabilityTagClaims::PruneStale(const TCHAR* OwnerName, TFunctionRef<void
 	{
 		OnActiveKey(Tag, -1);
 	}
+	// Before the listeners: they may claim again, and those claims count through AddClaimant.
+	RebuildClaimants();
 	for (const FGameplayTag& Tag : Cleared)
 	{
 		// A listener of an earlier tag may have claimed this one again: its falling edge is stale then.
@@ -291,6 +364,7 @@ void FCapabilityTagClaims::RemoveAllBy(UObject* Instigator, const TCHAR* OwnerNa
 			}
 		}
 	}
+	Claimants.RemoveAllSwap([&Claim](const FClaimant& Claimant) { return Claimant.Instigator == Claim.Instigator; }, EAllowShrinking::No);
 	TArray<FGameplayTag, TInlineAllocator<4>> Cleared;
 	for (auto It = Active.CreateIterator(); It; ++It)
 	{
@@ -332,4 +406,5 @@ void FCapabilityTagClaims::Reset()
 	Blocked.Reset();
 	Active.Reset();
 	ActiveWithParents.Reset();
+	Claimants.Reset();
 }

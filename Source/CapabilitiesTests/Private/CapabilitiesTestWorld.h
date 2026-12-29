@@ -13,7 +13,16 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
 
+#if WITH_GAMEPLAY_DEBUGGER_MENU
+// Here, not in the debugger specs: in a unity file these must come before any `using namespace CapTests`, whose
+// Flags their parameters would shadow (-Wshadow).
+#include "GameplayDebuggerAddonManager.h"
+#include "GameplayDebuggerCategory_Capabilities.h"
+#endif
+
 #if WITH_DEV_AUTOMATION_TESTS
+
+DEFINE_LOG_CATEGORY_STATIC(LogCapabilitiesTests, Log, All);
 
 namespace CapTests
 {

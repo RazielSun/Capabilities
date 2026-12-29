@@ -5,6 +5,7 @@
 
 #include "CapabilitiesTestWorld.h"
 
+#include "Capabilities/CapabilityTagClaims.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -202,6 +203,38 @@ bool FCapTestsTagsRemovalClearsTest::RunTest(const FString&)
 	AddExpectedMessage(TEXT("left residual blocker claim"), EAutomationExpectedErrorFlags::Contains, 1);
 	Actor->Caps->RemoveCapability(Blocker);
 	TestFalse(TEXT("removal clears what the hooks forgot"), Actor->Caps->IsBlocked(Tag(TEXT("CapTest.Move"))));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCapTestsTagsPruneClaimantsTest, "Capabilities.Core.Tags.Cleanup.PruneChecksEveryClaimant", CapTests::Flags)
+bool FCapTestsTagsPruneClaimantsTest::RunTest(const FString&)
+{
+	// The claims prune by distinct instigator (0.6.4): every claim of a dead one goes, a living one's claims stay, and a
+	// claim released or re-made in between keeps the bookkeeping exact.
+	FCapabilityTagClaims Claims;
+	UObject* Alive = MakeInstigator();
+	UObject* Dead = MakeInstigator();
+	Alive->AddToRoot();
+	Claims.AddBlock(Tag(TEXT("CapTest.Move")), Alive);
+	Claims.AddBlock(Tag(TEXT("CapTest.Move")), Dead);
+	Claims.AddBlock(Tag(TEXT("CapTest.Action")), Dead);
+	Claims.AddActive(Tag(TEXT("CapTest.State.Busy")), Dead);
+	Claims.AddActive(Tag(TEXT("CapTest.State.Busy")), Alive);
+	Claims.RemoveBlock(Tag(TEXT("CapTest.Action")), Dead);
+	Claims.AddBlock(Tag(TEXT("CapTest.Action")), Dead);
+	TestEqual(TEXT("nothing stale yet"), Claims.PruneStale(TEXT("Test"), [](FGameplayTag) {}), 0);
+	Dead->MarkAsGarbage();
+	AddExpectedMessage(TEXT("Pruned stale"), EAutomationExpectedErrorFlags::Contains, 3);
+	TArray<FGameplayTag> Cleared;
+	TestEqual(TEXT("three claims of the dead instigator"), Claims.PruneStale(TEXT("Test"), [&Cleared](FGameplayTag T) { Cleared.Add(T); }), 3);
+	TestTrue(TEXT("the living blocker stays"), Claims.IsTagBlocked(Tag(TEXT("CapTest.Move"))));
+	TestFalse(TEXT("the dead one's own tag is free"), Claims.IsTagBlocked(Tag(TEXT("CapTest.Action"))));
+	TestTrue(TEXT("still published by the living one"), Claims.HasActiveTag(Tag(TEXT("CapTest.State.Busy"))) && Cleared.IsEmpty());
+	TestEqual(TEXT("a second prune finds nothing"), Claims.PruneStale(TEXT("Test"), [](FGameplayTag) {}), 0);
+	AddExpectedMessage(TEXT("left residual"), EAutomationExpectedErrorFlags::Contains, 2);
+	Claims.RemoveAllBy(Alive, TEXT("Test"), [&Cleared](FGameplayTag T) { Cleared.Add(T); });
+	TestTrue(TEXT("empty after the last instigator left"), Claims.IsEmpty() && Cleared.Num() == 1);
+	Alive->RemoveFromRoot();
 	return true;
 }
 

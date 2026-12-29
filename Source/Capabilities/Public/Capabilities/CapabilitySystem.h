@@ -53,13 +53,41 @@ struct FCapabilityScheduleBlock
 	int32 Holes = 0;
 };
 
+/** The parts of one schedule frame, in the order they run (FCapabilityScheduleStats::LastSectionMs). */
+enum class ECapabilityScheduleSection : uint8
+{
+	/** PrePhysics start: removals compacted, adds merged into their blocks. */
+	Mutations,
+	/** PrePhysics: stale claims pruned on every component that holds claims. */
+	ClaimPrune,
+	/** PrePhysics: incoming crumbs applied, control refreshed (networked components only). */
+	NetPre,
+	/** The capability slots of each phase (UpdateCapability: decisions and ticks). */
+	SlotsPrePhysics,
+	SlotsPostPhysics,
+	SlotsLateUpdate,
+	/** LateUpdate: crumbs flushed, server snapshots rebuilt (networked components only). */
+	NetPost,
+	/** LateUpdate end: movement and controller tick prerequisites refreshed. */
+	Prerequisites,
+	Num
+};
+
+CAPABILITIES_API const TCHAR* GetScheduleSectionName(ECapabilityScheduleSection Section);
+
 /** Rolling cost of the capability schedule on this machine. */
 struct FCapabilityScheduleStats
 {
+	static constexpr int32 NumSections = static_cast<int32>(ECapabilityScheduleSection::Num);
+
 	double LastFrameMs = 0.0;
 	double AvgFrameMs = 0.0;
 	double MaxFrameMs = 0.0;
 	uint64 Frames = 0;
+	/** The last frame split by section (ECapabilityScheduleSection); the sections add up to LastFrameMs. */
+	double LastSectionMs[NumSections] = {};
+	/** Rolling average per section, weighted like AvgFrameMs. */
+	double AvgSectionMs[NumSections] = {};
 };
 
 UCLASS()
@@ -118,6 +146,8 @@ private:
 	void ReleaseControllerPrereq(const FObjectKey& Key);
 	void NetPreFrame();
 	void NetPostFrame();
+	/** Charges the time since the last mark to Section. */
+	void MarkSection(ECapabilityScheduleSection Section);
 	void EndFrameStats();
 	static void AccumulateNetStats(FCapabilityNetStats& Into, const FCapabilityNetStats& From);
 
@@ -170,6 +200,9 @@ private:
 	bool bFrameOpen = false;
 
 	double FrameAccumMs = 0.0;
+	/** This frame's cycles per section and the end of the last measured section (one clock read per section). */
+	uint64 SectionCycles[FCapabilityScheduleStats::NumSections] = {};
+	uint64 SectionMark = 0;
 	double StatsWindowStart = 0.0;
 	double StatsWindowMax = 0.0;
 	FCapabilityScheduleStats Stats;

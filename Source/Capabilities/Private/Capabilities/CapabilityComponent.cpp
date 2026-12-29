@@ -337,13 +337,15 @@ bool UCapabilityComponent::CanActivate(const UBaseCapability* Capability) const
 	{
 		return false;
 	}
+	if (Capability->CapabilityComp == this)
+	{
+		// Cached until a blocker claim changes: the generation is next to the flags the schedule already read, so no
+		// HasBlocks() look into the claim map first (an empty map keeps its generation, and the cached verdict).
+		return !Capability->IsBlockedByClaims(Claims);
+	}
 	if (!Claims.HasBlocks())
 	{
 		return true;
-	}
-	if (Capability->CapabilityComp == this)
-	{
-		return !Capability->IsBlockedByClaims(Claims); // cached until a blocker claim changes
 	}
 	// A capability of another component asks about this one's claims: same matcher, no cache.
 	TArray<FGameplayTag, TInlineAllocator<8>> Expanded;

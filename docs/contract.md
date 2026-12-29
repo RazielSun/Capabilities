@@ -222,7 +222,9 @@ Rows hold owner, component, category, class, phase, explicit and registration or
 `Unblocked` (no blocker vetoes activation), capability tags, the matching blockers of others (the same verdict as
 `Unblocked`; a capability's own claims are not listed), `Requirements` (`-` without any, `met`, or what fails:
 `missing:<tags>`, `present:<tags>`, `query:fails`; `bRequirementsMet` holds the verdict) and active publications.
-`capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick.
+`capabilities.ProfileScopes 1` adds one Insights CPU scope per capability tick. `UCapabilitySystem::GetStats()` holds the schedule's own
+cost: `LastFrameMs` and, since 0.6.4, `LastSectionMs` / `AvgSectionMs` per `ECapabilityScheduleSection` (mutations, claim
+prune, net, the slots of each phase, prerequisites), which add up to the frame.
 
 **On-screen views** (0.6.3), both text only and both from `CapabilityDebug::MakeTextLines(Snapshot)`, a pure function:
 a summary line (`Capabilities: <rows> rows, <active> active, frame <serial>`, and the filter with its count), then per

@@ -118,19 +118,41 @@ protected:
 	void CrumbEvent(FName EventName, const FInstancedStruct& Payload = FInstancedStruct());
 	virtual void OnCrumbEvent(FName EventName, const FInstancedStruct& Payload) {}
 
+	// Layout (0.6.4): what the schedule reads for an awake capability comes first and fits in the first three cache lines
+	// of the object (UObject header, then CapabilityTags, the hot fields and the hot config); everything else follows.
+	// Declaration order only: names, access and defaults are unchanged. See docs/proofs/2026-12-29-linux-0.6.4.
+
 	UPROPERTY(EditDefaultsOnly, Category = "Capability")
 	FGameplayTagContainer CapabilityTags;
 
-	/** Free-form grouping label shown and filtered by the capability debug surface. */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability")
-	FName DebugCategory;
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<UCapabilityComponent> CapabilityComp;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Capability")
-	ECapabilityTickGroup TickGroup = ECapabilityTickGroup::Gameplay;
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> OwnerActor;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Capability")
-	int32 TickGroupOrder = 0;
+	uint64 RequestedSerial = 0;
+	/** A request for a later frame made while RequestedSerial was still due (two pending frames at most). */
+	uint64 FollowingRequestSerial = 0;
+	/** Frame serial of the last wake: that frame's delta is already in DeactiveDuration. */
+	uint64 WakeSerial = 0;
+	float ActiveDuration = 0.0f;
+	float DeactiveDuration = 0.0f;
+	float PollCountdown = 0.0f;
 
+protected:
+	/** While inactive, evaluate ShouldActivate only every this many seconds (0 = every frame). Requests still apply at once. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability", meta = (ClampMin = "0"))
+	float InactivePollInterval = 0.0f;
+
+private:
+	// Blocker and requirements caches: the verdicts for one claims generation (see IsBlockedByClaims).
+	mutable int32 ExpandedTagsSource = -1;
+	mutable uint32 BlockCacheGeneration = 0;
+	mutable uint32 RequirementsCacheGeneration = 0;
+
+protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
 	ECapabilityNetMode NetMode = ECapabilityNetMode::Local;
 
@@ -147,9 +169,35 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Capability")
 	bool bActivatesOnRequestOnly = false;
 
-	/** While inactive, evaluate ShouldActivate only every this many seconds (0 = every frame). Requests still apply at once. */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability", meta = (ClampMin = "0"))
-	float InactivePollInterval = 0.0f;
+	/**
+	 * The deciding side deactivates an active capability in the first capability frame its requirements are not met,
+	 * before ShouldDeactivate. Off by default: requirements then only gate activation, like blockers.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	bool bDeactivateWhenRequirementsLost = false;
+
+private:
+	bool bActive = false;
+	bool bPendingRemoval = false;
+	bool bSleeping = false;
+	bool bScheduled = false;
+	bool bQueuedForSchedule = false;
+	/** HasActivationRequirements() as of Initialize / OnActivationRequirementsChanged: the schedule's fast path. */
+	bool bHasRequirements = false;
+	mutable bool bBlockCache = false;
+	mutable bool bRequirementsCache = false;
+
+	// Cold from here on.
+protected:
+	/** Free-form grouping label shown and filtered by the capability debug surface. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	FName DebugCategory;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	ECapabilityTickGroup TickGroup = ECapabilityTickGroup::Gameplay;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Capability")
+	int32 TickGroupOrder = 0;
 
 	/**
 	 * Allow payload structs with object references from a client control side. They resolve to whatever object the
@@ -164,6 +212,21 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Capability|Network")
 	bool bAllowEventsWhileInactive = false;
+
+	/**
+	 * Requirements (pull): tags this capability needs published on its own component before ShouldActivate is asked.
+	 * A required parent is met by a published child ("State.Movement" by "State.Movement.Dashing").
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagContainer ActivationRequiredTags;
+
+	/** Requirements (pull): no tag of these, nor a child of one, may be published for an activation. */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagContainer ActivationBlockedTags;
+
+	/** Requirements (pull): when set, must match the published tags (with their parents), e.g. "A and not B". */
+	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
+	FGameplayTagQuery ActivationQuery;
 
 private:
 	enum class EDecision : uint8 { Decide, Replay, Skip };
@@ -189,31 +252,6 @@ private:
 	/** CapabilityTags with all their parents (rebuilt when the tag count changes). */
 	const TArray<FGameplayTag, TInlineAllocator<8>>& GetExpandedTags() const;
 
-	// Hot: everything UpdateCapability reads for an idle capability sits together (one cache line after the UObject
-	// header and the config above), so a polled capability costs as few cache misses as possible.
-	UPROPERTY(Transient)
-	TObjectPtr<UCapabilityComponent> CapabilityComp;
-
-	UPROPERTY(Transient)
-	TObjectPtr<AActor> OwnerActor;
-
-	uint64 RequestedSerial = 0;
-	/** A request for a later frame made while RequestedSerial was still due (two pending frames at most). */
-	uint64 FollowingRequestSerial = 0;
-	/** Frame serial of the last wake: that frame's delta is already in DeactiveDuration. */
-	uint64 WakeSerial = 0;
-	float ActiveDuration = 0.0f;
-	float DeactiveDuration = 0.0f;
-	float PollCountdown = 0.0f;
-	bool bActive = false;
-	bool bPendingRemoval = false;
-	bool bSleeping = false;
-	bool bScheduled = false;
-	bool bQueuedForSchedule = false;
-	/** HasActivationRequirements() as of Initialize / OnActivationRequirementsChanged: the schedule's fast path. */
-	bool bHasRequirements = false;
-
-	// Cold.
 	UPROPERTY(Transient)
 	FCapabilityActivationParams ActivationParams;
 
@@ -233,14 +271,8 @@ private:
 	int32 ScheduleIndex = INDEX_NONE;
 	double SleepStartTime = 0.0;
 
-	// Blocker cache: CapabilityTags with all parents, and the verdict for one claims generation.
+	/** CapabilityTags with all their parents (the blocker matcher's input, rebuilt when the tag count changes). */
 	mutable TArray<FGameplayTag, TInlineAllocator<8>> ExpandedTags;
-	mutable int32 ExpandedTagsSource = -1;
-	mutable uint32 BlockCacheGeneration = 0;
-	mutable bool bBlockCache = false;
-	// Requirements cache: the verdict for one active-tags generation of the component's claims.
-	mutable uint32 RequirementsCacheGeneration = 0;
-	mutable bool bRequirementsCache = false;
 
 	/** Index among the component's crumb capabilities (wire id); INDEX_NONE for other net modes. */
 	int32 CrumbIndex = INDEX_NONE;
@@ -248,32 +280,6 @@ private:
 	/** Clears per-play state when its component begins play again after EndPlay (a streamed level shown again). */
 	void ResetForNewPlay();
 
-protected:
-	// Requirements sit after the hot data on purpose: they are read only when declared (bHasRequirements), and the
-	// config and hot fields above keep their 0.6.1 layout.
-	/**
-	 * Requirements (pull): tags this capability needs published on its own component before ShouldActivate is asked.
-	 * A required parent is met by a published child ("State.Movement" by "State.Movement.Dashing").
-	 */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
-	FGameplayTagContainer ActivationRequiredTags;
-
-	/** Requirements (pull): no tag of these, nor a child of one, may be published for an activation. */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
-	FGameplayTagContainer ActivationBlockedTags;
-
-	/** Requirements (pull): when set, must match the published tags (with their parents), e.g. "A and not B". */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
-	FGameplayTagQuery ActivationQuery;
-
-	/**
-	 * The deciding side deactivates an active capability in the first capability frame its requirements are not met,
-	 * before ShouldDeactivate. Off by default: requirements then only gate activation, like blockers.
-	 */
-	UPROPERTY(EditDefaultsOnly, Category = "Capability|Requirements")
-	bool bDeactivateWhenRequirementsLost = false;
-
-private:
 	friend class UCapabilityComponent;
 	friend class UCapabilitySystem;
 };

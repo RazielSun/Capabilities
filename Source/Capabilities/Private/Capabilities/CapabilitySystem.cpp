@@ -36,6 +36,15 @@ namespace CapabilitySystemCVars
 
 namespace
 {
+	/**
+	 * IsValid() for the per-frame sweeps, without its GUObjectArray lookup: the garbage flag is mirrored in the object's
+	 * own flags (a line the sweep reads anyway), and an unreachable object is never registered while the schedule runs.
+	 */
+	FORCEINLINE bool IsLive(const UObject* Object)
+	{
+		return Object && !Object->HasAnyFlags(RF_MirroredGarbage);
+	}
+
 	bool ScheduleLess(const UBaseCapability& Left, const UBaseCapability& Right)
 	{
 		if (Left.GetTickGroup() != Right.GetTickGroup())
@@ -57,6 +66,22 @@ namespace
 		case ECapabilityPhase::PostPhysics: return TEXT("PostPhysics");
 		default: return TEXT("LateUpdate");
 		}
+	}
+}
+
+const TCHAR* GetScheduleSectionName(ECapabilityScheduleSection Section)
+{
+	switch (Section)
+	{
+	case ECapabilityScheduleSection::Mutations: return TEXT("Mutations");
+	case ECapabilityScheduleSection::ClaimPrune: return TEXT("ClaimPrune");
+	case ECapabilityScheduleSection::NetPre: return TEXT("NetPre");
+	case ECapabilityScheduleSection::SlotsPrePhysics: return TEXT("SlotsPrePhysics");
+	case ECapabilityScheduleSection::SlotsPostPhysics: return TEXT("SlotsPostPhysics");
+	case ECapabilityScheduleSection::SlotsLateUpdate: return TEXT("SlotsLateUpdate");
+	case ECapabilityScheduleSection::NetPost: return TEXT("NetPost");
+	case ECapabilityScheduleSection::Prerequisites: return TEXT("Prerequisites");
+	default: return TEXT("?");
 	}
 }
 
@@ -505,24 +530,29 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 	}
 	TGuardValue<bool> PhaseGuard(bInTickPhase, true);
 	const uint64 PhaseStart = FPlatformTime::Cycles64();
+	SectionMark = PhaseStart;
 	const int32 PhaseIndex = static_cast<int32>(Phase);
 
 	if (Phase == ECapabilityPhase::PrePhysics)
 	{
 		bFrameOpen = true;
 		FrameAccumMs = 0.0;
+		FMemory::Memzero(SectionCycles);
 		FlushPendingMutations();
+		MarkSection(ECapabilityScheduleSection::Mutations);
 		++FrameSerial;
 		ScheduleTime += DeltaTime;
 		NetPreFrame();
+		MarkSection(ECapabilityScheduleSection::NetPre);
 		FComponentIterationScope Scope(*this);
 		for (UCapabilityComponent* Component : RegisteredComponents)
 		{
-			if (IsValid(Component) && !Component->IsEndingPlay() && Component->HasAnyClaims())
+			if (IsLive(Component) && Component->HasAnyClaims() && !Component->IsEndingPlay())
 			{
 				Component->PruneStaleClaims();
 			}
 		}
+		MarkSection(ECapabilityScheduleSection::ClaimPrune);
 	}
 	else if (bRangesDirty)
 	{
@@ -545,7 +575,7 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 				continue; // sleeping or removed: not even the capability object is touched
 			}
 			UBaseCapability* Capability = Slots[Index];
-			if (IsValid(Capability) && !Capability->bPendingRemoval)
+			if (IsLive(Capability) && !Capability->bPendingRemoval)
 			{
 #if CPUPROFILERTRACE_ENABLED
 				if (CapabilitySystemCVars::bProfileScopes)
@@ -560,14 +590,17 @@ void UCapabilitySystem::TickPhase(ECapabilityPhase Phase, float DeltaTime)
 		}
 	}
 	bTickingCapabilities = false;
+	MarkSection(static_cast<ECapabilityScheduleSection>(static_cast<int32>(ECapabilityScheduleSection::SlotsPrePhysics) + PhaseIndex));
 
 	if (Phase == ECapabilityPhase::LateUpdate)
 	{
 		NetPostFrame();
+		MarkSection(ECapabilityScheduleSection::NetPost);
 		if (bPhaseTicksRegistered)
 		{
 			RefreshPrerequisites();
 		}
+		MarkSection(ECapabilityScheduleSection::Prerequisites);
 	}
 
 	FrameAccumMs += FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - PhaseStart);
@@ -646,7 +679,7 @@ void UCapabilitySystem::RefreshPrerequisites()
 	FComponentIterationScope Scope(*this);
 	for (UCapabilityComponent* Component : RegisteredComponents)
 	{
-		if (IsValid(Component) && !Component->IsEndingPlay())
+		if (IsLive(Component) && !Component->IsEndingPlay())
 		{
 			RefreshPrerequisitesOf(*Component);
 		}
@@ -664,7 +697,8 @@ void UCapabilitySystem::RefreshPrerequisitesOf(UCapabilityComponent& Component)
 	{
 		// A miss is searched again whenever the owner's component count changes (a movement component added later).
 		const int32 NumOwnerComponents = Owner->GetComponents().Num();
-		if (!Component.PrereqMovement.IsValid() && Component.PrereqSearchedComponents != NumOwnerComponents)
+		// The count first: the weak pointer's check costs an object-array lookup.
+		if (Component.PrereqSearchedComponents != NumOwnerComponents && !Component.PrereqMovement.IsValid())
 		{
 			Component.PrereqSearchedComponents = NumOwnerComponents;
 			if (UMovementComponent* Movement = Owner->FindComponentByClass<UMovementComponent>())
@@ -720,12 +754,25 @@ void UCapabilitySystem::ReleaseControllerPrereq(const FObjectKey& Key)
 	}
 }
 
+void UCapabilitySystem::MarkSection(ECapabilityScheduleSection Section)
+{
+	const uint64 Now = FPlatformTime::Cycles64();
+	SectionCycles[static_cast<int32>(Section)] += Now - SectionMark;
+	SectionMark = Now;
+}
+
 void UCapabilitySystem::EndFrameStats()
 {
 	bFrameOpen = false;
 	++Stats.Frames;
 	Stats.LastFrameMs = FrameAccumMs;
 	Stats.AvgFrameMs = Stats.Frames == 1 ? FrameAccumMs : Stats.AvgFrameMs + (FrameAccumMs - Stats.AvgFrameMs) * 0.01;
+	for (int32 Section = 0; Section < FCapabilityScheduleStats::NumSections; ++Section)
+	{
+		const double Ms = FPlatformTime::ToMilliseconds64(SectionCycles[Section]);
+		Stats.LastSectionMs[Section] = Ms;
+		Stats.AvgSectionMs[Section] = Stats.Frames == 1 ? Ms : Stats.AvgSectionMs[Section] + (Ms - Stats.AvgSectionMs[Section]) * 0.01;
+	}
 	Stats.MaxFrameMs = FMath::Max(Stats.MaxFrameMs, FrameAccumMs);
 	StatsWindowMax = FMath::Max(StatsWindowMax, FrameAccumMs);
 

@@ -267,6 +267,72 @@ protected:
 	virtual void TickActive(float DeltaTime) override { Accum += DeltaTime * 1.0001f; }
 };
 
+/** Capabilities.Perf.Stress: a bench capability that may declare requirements and claim tags while active. */
+UCLASS(HideDropdown)
+class UCapStress : public UCapBench
+{
+	GENERATED_BODY()
+
+public:
+	/** Blocked (for others) and published while active; invalid = none. */
+	FGameplayTag BlockWhileActive;
+	FGameplayTag PublishWhileActive;
+	void SetRequirements(const TArray<FGameplayTag>& Required, const TArray<FGameplayTag>& Excluded)
+	{
+		ActivationRequiredTags = FGameplayTagContainer::CreateFromArray(Required);
+		ActivationBlockedTags = FGameplayTagContainer::CreateFromArray(Excluded);
+		OnActivationRequirementsChanged();
+	}
+
+protected:
+	virtual void OnActivated() override
+	{
+		if (BlockWhileActive.IsValid())
+		{
+			GetCapabilityComponent()->BlockCapabilities(BlockWhileActive, this);
+		}
+		if (PublishWhileActive.IsValid())
+		{
+			GetCapabilityComponent()->AddActiveTag(PublishWhileActive, this);
+		}
+	}
+	virtual void OnDeactivated() override
+	{
+		if (UCapabilityComponent* Component = GetCapabilityComponent())
+		{
+			if (BlockWhileActive.IsValid())
+			{
+				Component->UnblockCapabilities(BlockWhileActive, this);
+			}
+			if (PublishWhileActive.IsValid())
+			{
+				Component->RemoveActiveTag(PublishWhileActive, this);
+			}
+		}
+	}
+};
+
+UCLASS(HideDropdown) class UCapStress0 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress1 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress2 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress3 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress4 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress5 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress6 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress7 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress8 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress9 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress10 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress11 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress12 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress13 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress14 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress15 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress16 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress17 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress18 : public UCapStress { GENERATED_BODY() };
+UCLASS(HideDropdown) class UCapStress19 : public UCapStress { GENERATED_BODY() };
+
 UCLASS(HideDropdown) class UCapBench0 : public UCapBench { GENERATED_BODY() };
 UCLASS(HideDropdown) class UCapBench1 : public UCapBench { GENERATED_BODY() };
 UCLASS(HideDropdown) class UCapBench2 : public UCapBench { GENERATED_BODY() };

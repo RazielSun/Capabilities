@@ -4,6 +4,7 @@
 // Every test drives UCapabilitySystem::TickCapabilities directly on a throwaway Game world.
 
 #include "CapabilitiesTestWorld.h"
+#include "CapabilitiesPerfSections.h"
 
 #include "Capabilities/CapabilityDebug.h"
 #include "Capabilities/CapabilityCrumbTrail.h"
@@ -32,7 +33,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-DEFINE_LOG_CATEGORY_STATIC(LogCapabilitiesTests, Log, All);
 
 using namespace CapTests;
 
@@ -1473,11 +1473,13 @@ namespace CapTests
 
 		constexpr int32 Frames = 200;
 		TArray<double> Samples;
+		FSectionSum Sections;
 		for (int32 F = 0; F < Frames; ++F)
 		{
 			T0 = FPlatformTime::Seconds();
 			W.Tick();
 			Samples.Add((FPlatformTime::Seconds() - T0) * 1000.0);
+			Sections.Add(W.System());
 		}
 		Samples.Sort();
 		double Sum = 0;
@@ -1526,6 +1528,8 @@ namespace CapTests
 			ChurnMutSum / ChurnFrames, ChurnTickSum / ChurnFrames, Snap.Rows.Num(), CollectMs, TeardownMs);
 		UE_LOG(LogCapabilitiesTests, Display, TEXT("%s"), *Line);
 		Test.AddInfo(Line);
+		const FString SectionLine = Sections.Line(*FString::Printf(TEXT("bench %dx%d"), NumActors, NumCaps));
+		UE_LOG(LogCapabilitiesTests, Display, TEXT("%s"), *SectionLine);
 		Instigator->RemoveFromRoot();
 	}
 }
@@ -1643,6 +1647,7 @@ namespace CapTests
 		}
 		constexpr int32 Frames = 300;
 		TArray<double> Samples;
+		FSectionSum Sections;
 		int64 ActiveSum = 0;
 		for (int32 F = 0; F < Frames; ++F)
 		{
@@ -1650,6 +1655,7 @@ namespace CapTests
 			const double T0 = FPlatformTime::Seconds();
 			W.Tick();
 			Samples.Add((FPlatformTime::Seconds() - T0) * 1000.0);
+			Sections.Add(W.System());
 			if (F % 50 == 0)
 			{
 				for (const TArray<UCapBench*>& Caps : PerActor)
@@ -1678,6 +1684,7 @@ namespace CapTests
 			AvgMs * 1.0e6 / FMath::Max(1, Total));
 		UE_LOG(LogCapabilitiesTests, Display, TEXT("%s"), *Line);
 		Test.AddInfo(Line);
+		UE_LOG(LogCapabilitiesTests, Display, TEXT("%s"), *Sections.Line(Cfg.Label));
 		Instigator->RemoveFromRoot();
 	}
 }

@@ -7,10 +7,8 @@
 
 #include "Capabilities/CapabilityDebug.h"
 
-#if WITH_GAMEPLAY_DEBUGGER_MENU
-#include "GameplayDebuggerAddonManager.h"
-#include "GameplayDebuggerCategory_Capabilities.h"
-#endif
+// The Gameplay Debugger headers come through CapabilitiesTestWorld.h: in a unity file they must precede every
+// `using namespace CapTests` (their `Flags` parameter would shadow CapTests::Flags).
 
 #if WITH_DEV_AUTOMATION_TESTS
 

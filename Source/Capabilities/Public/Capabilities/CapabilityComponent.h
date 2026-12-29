@@ -156,7 +156,7 @@ public:
 	// ---------------------------------------------------------------- Network
 
 	/** True when the world is networked and the owner replicates. Offline every capability decides locally. */
-	bool IsNetworked() const;
+	bool IsNetworked() const { return bNetworked; }
 	/** True on the machine that decides for this actor: the owning client for player pawns, the server otherwise. */
 	bool HasControl() const;
 	/** The player whose machine has control, or null when the server has it (replicated with the epoch). */
@@ -359,6 +359,14 @@ private:
 	/** Receiving: resolves wire ids; false when an indexed batch comes from another composition (it is dropped). */
 	bool DecodeWire(FCapabilityCrumbBatch& Batch);
 
+	// Read by the schedule for every awake capability (0.6.4): the flags and the claims' generation counters sit together.
+	bool bEndingPlay = false;
+	bool bNetworked = false;
+	bool bRegistered = false;
+	bool bBeganPlay = false;
+	/** Blockers and published tags (weak instigators: no GC references needed). */
+	FCapabilityTagClaims Claims;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBaseCapability>> Capabilities;
 
@@ -378,8 +386,6 @@ private:
 	TArray<uint32> PreviousCrumbIds;
 	double PreviousCompositionUntil = -1.0e9;
 
-	/** Blockers and published tags (weak instigators: no GC references needed). */
-	FCapabilityTagClaims Claims;
 	/** HasControl() the sleepers were last evaluated against. */
 	bool bScheduleControl = true;
 
@@ -445,7 +451,6 @@ private:
 
 	bool bSnapshotApplied = false;
 	bool bSnapshotPendingApply = false;
-	bool bNetworked = false;
 	bool bStartedRemote = false;
 	bool bDestroyAfterCrumbs = false;
 	/** Server: dormancy suspended while a client has control (a dormant channel cannot carry its server RPCs). */
@@ -460,9 +465,6 @@ private:
 	TArray<uint32> TestUndoNotices;
 #endif
 
-	bool bRegistered = false;
-	bool bBeganPlay = false;
-	bool bEndingPlay = false;
 
 	friend class UCapabilitySystem;
 	friend class UBaseCapability;

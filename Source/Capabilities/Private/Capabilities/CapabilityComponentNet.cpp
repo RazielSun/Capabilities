@@ -73,11 +73,6 @@ void UCapabilityComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 }
 
 
-bool UCapabilityComponent::IsNetworked() const
-{
-	return bNetworked;
-}
-
 APlayerState* UCapabilityComponent::GetControlPlayer() const
 {
 	return IsValid(ControlState.Player) ? ControlState.Player.Get() : nullptr;

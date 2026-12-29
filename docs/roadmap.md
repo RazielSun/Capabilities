@@ -30,8 +30,8 @@ what moves a row up.
 
 | Direction | Status | Trigger or note |
 |---|---|---|
-| Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | same review; measure with `Capabilities.Perf` before and after |
-| The 0.6.2 benchmark regression: `Capabilities.Perf` rows 5 to 40 % slower than 0.6.1 without any requirement declared | Known issue | [0.6.2 proof](proofs/2026-12-29-linux-0.6.2/README.md) lists what was tried; the object grew by about 140 bytes, not yet measured as the cause |
+| Fewer per-frame costs: an input routing snapshot sized above 32 capabilities, one component sweep instead of two, no net-log formatting in Shipping | Known issue | 0.6.4 made both sweeps cheaper (claims pruned by instigator, no object-array lookups) but kept two; `PHASES` lines of `Capabilities.Perf` show each section |
+| The 0.6.2 benchmark regression: `Capabilities.Perf` rows 5 to 40 % slower than 0.6.1 without any requirement declared | Done in 0.6.4 | the object layout, not the logic; every row is now at or below 0.6.1 ([0.6.4 proof](proofs/2026-12-29-linux-0.6.4/README.md)) |
 | Request latency independent of tick order | Known issue | how soon a request takes effect depends on where in the engine frame it is made |
 | `FGameplayTagQuery` blockers (block "A and not B") | Done in 0.6.2, as a requirement | absorbed by the requirements layer: a capability's `ActivationQuery` matches the published tags; blockers stay plain tags |
 | A world-wide index of published tags ("which actors are stunned?") | Idea | when gameplay must query state across arbitrary actors |
@@ -46,7 +46,7 @@ what moves a row up.
 |---|---|---|
 | A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Done in 0.6.3 | `showdebug capabilities` and the `CapabilitiesDebugger` category, text only; [contract.md](contract.md#debugging) |
 | A sample project or demo map | Planned (phase 4) | `Samples/CapabilitiesProbe` covers checks, not learning |
-| Win64 and Mac in the release record | Open (Win64 is the rest of phase 3) | Win64 was used for earlier multi-process runs, not built for 0.6.0 to 0.6.3; it needs the author's Windows machine. Mac has never been built |
+| Win64 and Mac in the release record | Open (Win64 is the rest of phase 3) | Win64 was used for earlier multi-process runs, not built for 0.6.0 to 0.6.4; it needs the author's Windows machine. Mac has never been built |
 | CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today |
 
 ## Networking (experimental)
