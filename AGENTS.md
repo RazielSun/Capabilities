@@ -29,6 +29,9 @@ Rules for a coding agent working inside the Capabilities plugin. A host project'
   Use `-Port` when two runs overlap (default 7777).
 - Projects without demo code use `Samples/CapabilitiesProbe` (`-CapProbe`, `-Probe` in the net script); it is a
   separate test plugin, never a dependency of `Capabilities`.
+- `Samples/CapabilitiesDemo` is the learning sample: a plugin of its own, code only (engine basic shapes, no `.umap` or
+  `.uasset`), tags under `CapDemo.`, tests `Capabilities.Demo.*`; `check_plugin.py` builds every `Samples/` plugin. Keep
+  its README, `capdemo.Tour` and its specs in step with what it shows.
 - Request-driven capabilities (abilities, actions) set `bActivatesOnRequestOnly`: they sleep while idle. Code that
   wakes a capability for any other reason goes through `UBaseCapability::Wake` (activation already does).
 - The batch wire format lives in `CapabilityWire.cpp`; change it together with `Capabilities.Core.NetWire` and

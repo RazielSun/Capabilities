@@ -1,0 +1,36 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.6.5",
+	"FriendlyName": "Capabilities Demo",
+	"Description": "Code-only sample for the Capabilities plugin: a small arena built at runtime from engine basic shapes and a pawn with sprint, dash, jump, emote and a stun pad. No assets; run it on /Engine/Maps/Entry with ?game=/Script/CapabilitiesDemo.CapDemoGameMode.",
+	"Category": "Samples",
+	"CreatedBy": "Aleksandr Kardakov",
+	"CreatedByURL": "https://github.com/RazielSun",
+	"DocsURL": "https://github.com/RazielSun/Capabilities/tree/main/Samples/CapabilitiesDemo#readme",
+	"SupportURL": "https://github.com/RazielSun/Capabilities/issues",
+	"CanContainContent": false,
+	"IsBetaVersion": true,
+	"Modules": [
+		{
+			"Name": "CapabilitiesDemo",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "CapabilitiesDemoTests",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "Capabilities",
+			"Enabled": true
+		},
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		}
+	]
+}

@@ -16,7 +16,7 @@ Decided by the author on 2026-12-29, in this order:
 | 1 | 0.6.1 | One blocker matcher, own claims never block their owner (**breaking**, no opt-out); a read-only Blueprint API (`HasActiveTag`, `IsBlocked`, `IsCapabilityActive`, `OnActiveTagChangedBP`); the public test fixture `FCapabilityTestWorld`; the runtime Blueprint drift warning | Done in 0.6.1 |
 | 2 | 0.6.2 | A requirements layer: `ActivationRequiredTags` / `ActivationBlockedTags` (and an optional `FGameplayTagQuery`) checked against active tags before `ShouldActivate`, `bDeactivateWhenRequirementsLost`, a debug Requirements column; docs on push (blockers) against pull (requirements) | Done in 0.6.2 |
 | 3 | 0.6.3 | A ready-made debug view: `showdebug capabilities` in the runtime module, a Gameplay Debugger category module; a Win64 record | Done in 0.6.3, except the Win64 record (open: needs the author's Windows machine) |
-| 4 | - | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Planned |
+| 4 | 0.6.5 | A code-only sample plugin with a small arena built from engine shapes (dash, sprint, stun pad, emote, `showdebug`), built by `check_plugin.py` and run headless | Done in 0.6.5: [Samples/CapabilitiesDemo](../Samples/CapabilitiesDemo/README.md) |
 
 Deferred on purpose: a world tag index, the per-frame cost items below, request latency, an editor-time Blueprint
 drift validator (the runtime warning and `FindDroppedNative` exist; a validator comes later), prediction, and all
@@ -45,9 +45,9 @@ what moves a row up.
 | Direction | Status | Trigger or note |
 |---|---|---|
 | A ready-made debug view (an on-screen table or a Gameplay Debugger category) over `CapabilityDebug::Collect()` | Done in 0.6.3 | `showdebug capabilities` and the `CapabilitiesDebugger` category, text only; [contract.md](contract.md#debugging) |
-| A sample project or demo map | Planned (phase 4) | `Samples/CapabilitiesProbe` covers checks, not learning |
+| A sample project or demo map | Done in 0.6.5 | [Samples/CapabilitiesDemo](../Samples/CapabilitiesDemo/README.md), code only; the editor (PIE) path is described but was not run |
 | Win64 and Mac in the release record | Open (Win64 is the rest of phase 3) | Win64 was used for earlier multi-process runs, not built for 0.6.0 to 0.6.4; it needs the author's Windows machine. Mac has never been built |
-| CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today |
+| CI that builds against an engine (self-hosted runner) | Idea | CI runs only the engine-free checks today; the sample, like the plugin, is built by `check_plugin.py` on a machine with an engine |
 
 ## Networking (experimental)
 

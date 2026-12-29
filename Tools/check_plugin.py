@@ -2,7 +2,8 @@
 """Checks a plugin on its own, outside the project it is developed in (Linux, Windows, Mac).
 
 Creates a throwaway C++ project that holds only this plugin and the ones named with --with, builds its editor target and
-its game target (Development and Shipping), then runs the plugin's automation tests headlessly.
+its game target (Development and Shipping), then runs the plugin's automation tests headlessly. Every sample plugin under
+Samples/ (one .uplugin per folder) is copied next to it as a plugin of its own and built and tested with it.
 
     python3 Tools/check_plugin.py --engine <engine root> [--with <plugin dir>]... [--filter <test prefix>]...
 
@@ -12,6 +13,7 @@ its game target (Development and Shipping), then runs the plugin's automation te
   --work     working folder, default <temp>/<PluginName>_check; Binaries and Intermediate there make a re-run incremental;
              must be missing, empty or left by an earlier run, because its files are replaced
   --no-game  skip the game targets
+  --no-samples  leave the Samples/ plugins out
 
 A test that passed but logged that it skipped itself (a message with the word "skipped", e.g. a spec that needs content
 the throwaway project lacks) is counted and listed by reason, so a pass is never read as more coverage than it is.
@@ -85,7 +87,18 @@ def sync(source, target):
         for child in target.iterdir():
             if child.name not in ("Binaries", "Intermediate"):
                 remove(child)
-    shutil.copytree(source, target, ignore=SKIP, dirs_exist_ok=True)
+
+    def ignore(folder, names):
+        skipped = set(SKIP(folder, names))
+        if Path(folder) == source:
+            skipped.add("Samples")  # each sample is a plugin of its own, copied next to this one
+        return skipped
+    shutil.copytree(source, target, ignore=ignore, dirs_exist_ok=True)
+
+
+def samples(plugin):
+    """The sample plugins of a plugin: Samples/<Name>/<Name>.uplugin."""
+    return [found for folder in sorted((plugin.parent / "Samples").glob("*/")) for found in folder.glob("*.uplugin")]
 
 
 def remove(path):
@@ -153,6 +166,7 @@ def main():
     parser.add_argument("--filter", action="append")
     parser.add_argument("--work", type=Path)
     parser.add_argument("--no-game", action="store_true")
+    parser.add_argument("--no-samples", action="store_true")
     args = parser.parse_args()
     if not args.engine or not (Path(args.engine) / "Engine/Build/Build.version").is_file():
         parser.error("--engine must name an engine root (the folder that contains Engine/)")
@@ -163,6 +177,9 @@ def main():
     work = (args.work or Path(tempfile.gettempdir()) / f"{plugin.stem}_check").resolve()
 
     plugins = [plugin] + [descriptor(folder.resolve()) for folder in args.companions]
+    if not args.no_samples:
+        plugins += samples(plugin)
+        print(f"samples: {', '.join(item.stem for item in plugins[1 + len(args.companions):]) or 'none'}")
     refuse_unsafe_work(work, plugins)
     # The project first: it marks the folder as this script's, also when the run stops half way.
     project = work / "PluginCheck.uproject"

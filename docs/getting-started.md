@@ -224,7 +224,23 @@ bool FMyStunBlocksDashTest::RunTest(const FString&)
 `BeginPlay`. The world never ticks the engine: movement components and timers do not run, only the capability schedule.
 Run the test with the Session Frontend or `-ExecCmds="Automation RunTests MyGame.Capabilities"`.
 
-## 7. Networking
+## 7. The sample
+
+Everything above, on screen: [`Samples/CapabilitiesDemo`](../Samples/CapabilitiesDemo/README.md) is a code-only plugin
+(copy it to `<Project>/Plugins/CapabilitiesDemo`, enable it, build) whose game mode builds an arena from the engine's
+basic shapes on an empty map:
+
+```text
+UnrealEditor <Project>.uproject "/Engine/Maps/Entry?game=/Script/CapabilitiesDemo.CapDemoGameMode" -game
+```
+
+Its dash is section 2's dash with the block the other way round: it blocks `CapDemo.Capability.Movement` itself and
+still runs (own claims never block their owner), while the stun pad's block ends it. Its emote is section 2's emote
+(requirements, sleeping between requests); its sprint reads held input as in section 3. `showdebug capabilities` is on
+from the start, so each rule shows as a row turning `blocked` or `unmet`. Its tests (`Capabilities.Demo.*`) are section
+6's fixture on the real pawn.
+
+## 8. Networking
 
 Leave it until the rest works, and read [networking.md](networking.md) first: it is experimental. In short, a
 capability with `NetMode = ECapabilityNetMode::Crumb` decides on the controlling machine and is replayed on the

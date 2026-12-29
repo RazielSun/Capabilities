@@ -2,6 +2,29 @@
 
 Newest first. Versions below 1.0 may change the C++ API in a minor version; such changes are marked **Breaking**.
 
+## 0.6.5 — 2026-12-29
+
+A sample (phase 4 of the plan). Nothing changes in the plugin's modules; hosts need not rebuild.
+
+### Sample
+- `Samples/CapabilitiesDemo`, a code-only plugin of its own (depends on Capabilities and Enhanced Input; no `.umap` or
+  `.uasset`): on `/Engine/Maps/Entry?game=/Script/CapabilitiesDemo.CapDemoGameMode` (or any empty level with that
+  game mode) it builds an arena from `/Engine/BasicShapes` and spawns a pawn of seven capabilities: Ground (publishes
+  `CapDemo.State.Grounded`), Move, Sprint (held input), Jump (one-shot), Dash (blocks `CapDemo.Capability.Movement`,
+  not itself; a stun ends it), Stun (requested by a pad; a blocker claim) and Emote (sleeps between requests; requires
+  Grounded, refuses Stunned). `showdebug capabilities` is on from the start; a HUD lists the controls.
+- `capdemo.Tour [quit] [shots]` plays the demo by itself through the input snapshot and `RequestCapability` and logs a
+  PASS or FAIL line per check (17), headless or on screen.
+- `Capabilities.Demo.*` (8 specs) drive the arena and the pawn in a test world: arena, composition, sprint, the dash's
+  own block, the stun's block, the stun ending a dash, the emote sleeping and waking, the emote's requirements.
+
+### Tools
+- `check_plugin.py` copies every plugin under `Samples/` next to the plugin and builds and tests them with it
+  (`--no-samples` leaves them out). The probe is now built by it too.
+
+### Docs
+- README *Sample*, getting started section 7 (networking is now 8), the sample's own README; roadmap phase 4 done.
+
 ## 0.6.4 — 2026-12-29
 
 Performance. The 0.6.2 regression is found and fixed, and the schedule is faster than 0.6.1 on every benchmark row.

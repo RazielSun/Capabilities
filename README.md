@@ -4,14 +4,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Unreal_Engine-5.8_%7C_5.9-313131.svg" alt="Unreal Engine 5.8 and 5.9">
   <img src="https://img.shields.io/badge/tested_on-Linux-lightgrey.svg" alt="Tested on Linux">
-  <img src="https://img.shields.io/badge/version-0.6.4_beta-orange.svg" alt="Version 0.6.4 beta">
+  <img src="https://img.shields.io/badge/version-0.6.5_beta-orange.svg" alt="Version 0.6.5 beta">
 </p>
 
 Small native behaviour units for Unreal Engine: each capability is one C++ class that owns one behaviour (when it
 starts, what it does while active, what it undoes when it stops), and capabilities coordinate only through gameplay
 tags on their actor, in one ordered schedule per world.
 
-**Status:** beta, version 0.6.4, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
+**Status:** beta, version 0.6.5, for Unreal Engine 5.8 and 5.9 (built and tested on Linux for this release; see
 [What was run](#what-was-run)). The core is used every day by one single-player game in development; the networking
 half is **experimental** ([docs/networking.md](docs/networking.md)). The C++ API may change between minor versions;
 breaking changes are marked in [CHANGELOG.md](CHANGELOG.md). License: [MIT](LICENSE).
@@ -48,7 +48,8 @@ Capabilities splits that class by behaviour and makes the rules between behaviou
 (Blueprint can tune a capability's properties, bind input to it and read state, not implement one). It is not an attribute or
 effect system: there are no attributes, gameplay effects, costs or cooldown objects. It is not a production-ready
 networking layer: a networked game would have to finish and check the experimental half first. And it brings no
-content: no characters, animations, maps or concrete abilities. See [Limitations](#limitations).
+content: no characters, animations, maps or concrete abilities (a code-only [sample](#sample) shows the ideas on engine
+shapes). See [Limitations](#limitations).
 
 ## Install
 
@@ -193,6 +194,21 @@ In a real game the request comes from Enhanced Input: `UCapabilityInputComponent
 `FCapabilityInputBinding` (an input action requests a capability class). Blocking, input state, tuning in Blueprint
 and a second capability that stops the dash are in [docs/getting-started.md](docs/getting-started.md).
 
+## Sample
+
+[`Samples/CapabilitiesDemo`](Samples/CapabilitiesDemo/README.md) is a plugin of its own with no assets: an arena built at
+runtime from the engine's basic shapes and a pawn with sprint (held input), dash (blocks the other movement capabilities,
+never itself), jump, an emote that sleeps between requests and needs the pawn grounded and unstunned, and a pad that
+stuns (a blocker claim). Copy the folder to `<Project>/Plugins/CapabilitiesDemo` next to this plugin, enable it, build,
+and run
+
+```text
+UnrealEditor <Project>.uproject "/Engine/Maps/Entry?game=/Script/CapabilitiesDemo.CapDemoGameMode" -game
+```
+
+or set `CapDemoGameMode` as an empty level's GameMode Override and press Play. `showdebug capabilities` is on from the
+start; `capdemo.Tour` plays the demo by itself and checks each step.
+
 ## Compared with what you would use otherwise
 
 | | Plain actor components / `Tick` | Gameplay Ability System (GAS) | StateTree | Capabilities |
@@ -242,7 +258,7 @@ and `docs/contract.md` first; capabilities never reference each other, they bloc
 | `CapabilitiesDebugger` | Runtime | The `Capabilities` Gameplay Debugger category. Built only where the target uses the Gameplay Debugger (`bUseGameplayDebugger`, by default not Shipping or Test); elsewhere it compiles to nothing. Depends on the engine's `GameplayDebugger` module. |
 | `CapabilitiesTests` | Editor | Automation tests and benchmarks; editor targets only, so a game build carries neither. Test-only `CapTest.*` tags are registered by the tests, so your tag pickers never see them. |
 
-`Samples/CapabilitiesProbe` is a separate test plugin, not built unless you copy it into `Plugins/`. With
+`Samples/CapabilitiesDemo` is the [sample](#sample), a plugin of its own. `Samples/CapabilitiesProbe` is a separate test plugin, not built unless you copy it into `Plugins/`. With
 `-CapProbe` on the command line it gives every `ACharacter` a capability component with sprint, emote and jump
 capabilities, a bot and a server stun, so single-player and network checks run in any project without code.
 
@@ -293,19 +309,21 @@ Unreal Engine 5.8 and 5.9 only; earlier engines are no longer checked.
 
 | Engine, platform | Version, date | What ran |
 |---|---|---|
+| 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.5, 2026-12-29 | `check_plugin.py` now builds the samples too: 121 of 121 tests on each engine (the plugin's 113 and the sample's 8; 123 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0 for the plugin and the sample; the sample's tour, 17 of 17 checks, in a headless game on each engine and on screen on 5.9.0 ([proof](docs/proofs/2026-12-29-linux-0.6.5/README.md)). Play in the editor was not used |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.4, 2026-12-29 | the same checks: 113 of 113 plugin tests on each engine (115 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` faster than 0.6.1 on every row, the 0.6.2 regression found and fixed ([proof](docs/proofs/2026-12-29-linux-0.6.4/README.md)) |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.3, 2026-12-29 | the same checks: 111 of 111 plugin tests on each engine (113 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` unchanged against 0.6.2; `showdebug capabilities` seen in a game frame ([proof](docs/proofs/2026-12-29-linux-0.6.3/README.md)). The Gameplay Debugger category was not seen on screen |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.2, 2026-12-29 | the same checks: 104 of 104 plugin tests on each engine (106 with two engine tests on 5.9.0), `BuildPlugin -StrictIncludes` on 5.9.0; `Capabilities.Perf` is slower than 0.6.1 on most rows, a known issue ([proof](docs/proofs/2026-12-29-linux-0.6.2/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.1, 2026-12-29 | the same checks: `check_plugin.py` built the three targets and passed every `Capabilities.*` test, 95 of 95, on each engine; `BuildPlugin -StrictIncludes` on 5.9.0 succeeded; `Capabilities.Perf` before and after ([proof](docs/proofs/2026-12-29-linux-0.6.1/README.md)). The quick start was not rerun |
 | 5.9.0 and 5.8.4, Linux (bundled clang) | 0.6.0, 2026-12-29 | `python3 Tools/check_plugin.py --engine <root>` from this repository: editor, Development and Shipping game builds of a project holding only this plugin, and every `Capabilities.*` test: 85 of 85 passed on each engine. On 5.9.0 also `BuildPlugin -StrictIncludes` (editor, Development, Shipping), the quick start in that project in a headless game, and getting started section 2 ([proof](docs/proofs/2026-12-29-linux-check-plugin/README.md)) |
 | Win64 | 0.5.0 and earlier | multi-process network runs of the probe sample ([networking.md](docs/networking.md)); nothing recorded for 0.6.0 |
-| Win64 for 0.6.0 to 0.6.4, Mac | | not built |
+| Win64 for 0.6.0 to 0.6.5, Mac | | not built |
 
 ## Test
 
 Inside a project: build the editor target, then run `Plugins/Capabilities/Tools/cap_test.sh` (Linux) or
 `Tools\cap_test_win64.ps1` (Windows). On its own: `python3 Tools/check_plugin.py --engine <engine root>` builds the
-plugin in a throwaway project (editor, Development, Shipping) and runs every `Capabilities.` test.
+plugin and its samples in a throwaway project (editor, Development, Shipping) and runs every `Capabilities.` test,
+the sample's `Capabilities.Demo.*` included.
 `python3 Tools/check_headers.py` runs the checks that need no engine (CI runs it on every push).
 
 ## License
